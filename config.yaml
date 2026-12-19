@@ -1,0 +1,45 @@
+# All project settings live here. Scripts read this file; do not hard-code values.
+
+paths:
+  dataset_dir: dataset        # RAVDESS audio (never modified)
+  database: ser.db            # SQLite: metadata, results
+  clean_dir: processed/clean  # Step 2 output: cleaned 16 kHz mono clips (generated)
+  figures_dir: reports/figures  # EDA and result charts (generated)
+
+# Step 1: ingest
+ingest:
+  expected_sample_rate: 48000 # RAVDESS native rate; resampling to 16 kHz happens in Step 2
+  expected_modality: 3        # 03 = audio-only
+  expected_vocal_channel: 1   # 01 = speech (02 = song)
+
+# Step 2: clean (order: load -> noise reduction -> trim -> normalise -> pad/cut)
+preprocess:
+  sample_rate: 16000          # wav2vec2 needs 16 kHz; keeps everything below 8 kHz
+  noise_reduction:
+    enabled: true
+    stationary: true          # studio hum is steady background noise
+    prop_decrease: 0.5        # remove only half the estimated noise (light touch)
+  trim_top_db: 30             # anything 30 dB below the clip's peak counts as silence
+  target_peak: 0.95           # peak normalisation level (keeps loudness changes inside the clip)
+  clip_seconds: 3.0           # fixed length; confirmed by EDA (only 17 clips, 1.2%, lose speech)
+  cut_from: start             # if longer: keep the first clip_seconds (start) or the middle (center)
+
+# RAVDESS file name codes: MM-VV-EE-II-SS-RR-AA.wav
+labels:
+  emotions:
+    1: neutral
+    2: calm
+    3: happy
+    4: sad
+    5: angry
+    6: fearful
+    7: disgust
+    8: surprised
+  intensities:
+    1: normal
+    2: strong
+  statements:
+    1: Kids are talking by the door
+    2: Dogs are sitting by the door
+
+seed: 42

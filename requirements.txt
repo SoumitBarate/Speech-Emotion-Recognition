@@ -1,0 +1,28 @@
+# Grouped by the step that first needs them (steps follow README.md and the SRS).
+# Installed packages are pinned to the versions in .venv (Python 3.14).
+# Unpinned packages are not installed yet: pin each one when its step starts.
+
+# Step 1: read the data
+soundfile==0.14.0
+PyYAML==6.0.4
+
+# Step 2: explore and clean
+numpy==2.5.5
+pandas==3.1.2
+librosa==1.0.1
+noisereduce==3.0.3
+matplotlib==3.11.2
+seaborn==0.13.2
+
+# Steps 4-5: augmentation, MFCC features (Parquet)
+audiomentations
+pyarrow
+
+# Steps 6-8: Part 1 MFCC-CNN, Part 2 wav2vec2 fine-tuning, evaluation
+scikit-learn==1.9.1
+torch
+transformers
+
+# Step 9: dashboard
+streamlit
+plotly

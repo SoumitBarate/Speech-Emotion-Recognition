@@ -1,0 +1,307 @@
+HUMAN EMOTION RECOGNITION FROM SPEECH (SER)
+(Follows SRS_Human_Emotion_Recognition_SER.docx, version 1.1)
+=========================================================
+
+WHAT WE ARE BUILDING
+--------------------
+A system that listens to a short speech clip and tells which emotion
+the speaker feels. There are 8 emotions:
+neutral, calm, happy, sad, angry, fearful, disgust, surprised.
+
+The project has 2 parts:
+  Part 1. MFCC -> CNN : we turn each clip into MFCC numbers and train a
+          CNN on them, then check its accuracy.
+  Part 2. Advanced SER : we fine-tune a big pretrained speech model
+          (wav2vec 2.0) on the raw audio to classify the 8 emotions.
+We compare the two parts and show the better model on a web dashboard.
+
+
+=========================================================
+STEP-BY-STEP: WHAT WE DO, HOW, AND WHY
+=========================================================
+
+STEP 1: GET THE DATA
+  What : RAVDESS dataset. 1,440 clips, 24 actors (12 male, 12 female),
+         8 emotions. Each file name already contains its emotion label.
+  How  : Python reads every .wav file and takes the label from its name.
+         We save the clip list in a SQLite database (using SQL).
+  Check: Every file is validated: it opens, it is 48 kHz, it is not
+         empty, and the actor in the file name matches the folder.
+  Why  : RAVDESS is clean, nearly balanced and widely used, so we can
+         compare our results with published papers.
+  Extra dataset (optional):
+    - TESS : different speakers, used only for a final test.
+
+STEP 2: LOOK AT THE DATA (EDA) AND CLEAN THE AUDIO
+  What : Exploratory Data Analysis, then make all clips the same format.
+  How  : Charts with matplotlib and seaborn: clips per emotion, clip
+         lengths and volume levels.
+         librosa and soundfile load the audio. In this order we:
+           1. convert to 16 kHz mono
+           2. lightly reduce background noise (noisereduce)
+           3. cut silence at the start and end
+           4. normalise the volume (peak = 0.95)
+           5. make every clip exactly 3 seconds long
+  Why  : To find problems early, and because the models need
+         equal-sized, clean input. Silence and noise carry no emotion.
+  Result: 3 seconds is confirmed. Only 17 clips (1.2%) lose any speech.
+
+STEP 3: SPLIT THE DATA BY ACTOR
+  What : Train = actors 1-18, Validation = 19-20, Test = 21-24.
+  Why  : The model is tested only on voices it has NEVER heard.
+         If the same actor were in train and test, the model could just
+         memorise that voice and the score would be falsely high.
+         This is called a speaker-independent split.
+
+STEP 4: DATA AUGMENTATION (only on training data)
+  What : Create extra training clips.
+  How  : audiomentations adds noise, shifts pitch a little and changes
+         speed a little.
+  Why  : 1,080 training clips is small. More variety helps the model
+         learn better and avoid memorising (overfitting).
+         We never augment test data, so the test stays honest.
+
+STEP 5: EXTRACT MFCC FEATURES (for Part 1)
+  What : Turn sound into numbers the CNN can learn from.
+  How  : STFT (Short-Time Fourier Transform) cuts audio into tiny
+         25 ms pieces and finds which frequencies are present.
+         From each piece we take 40 MFCC, plus how fast they change
+         (delta) and how fast that change speeds up (delta-delta):
+         40 x 3 = 120 numbers per piece.
+         The numbers are scaled using the training data only.
+  Storage: Saved as Parquet files (fast, compact, made with PyArrow),
+           so this slow step runs only once.
+  Why  : MFCC is the most widely used feature in speech research and
+         carries the "colour" of the voice, where much of the emotion is.
+
+STEP 6: PART 1 - MFCC-CNN (Deep Learning, built in PyTorch)
+  What : A Convolutional Neural Network (CNN) trained on the MFCCs.
+  How  : - Convolution + pooling layers find short local patterns in
+           the MFCC "picture" (a sudden rise in pitch or loudness).
+         - Fully connected layers + dropout + softmax pick one of the
+           8 emotions.
+         - Train on actors 1-18; use actors 19-20 to stop training at
+           the right time (early stopping).
+  Check: Accuracy (and macro F1) on the test actors 21-24.
+  Why  : A CNN on MFCC is the classic, proven deep learning approach to
+         SER. It is fast to train on a laptop and gives us a first,
+         reliable accuracy to compare Part 2 against.
+
+STEP 7: PART 2 - WAV2VEC 2.0 FINE-TUNING (advanced SER)
+  What : A big Transformer model already trained by Meta on huge
+         amounts of speech.
+  How  : We use Hugging Face Transformers and fine-tune it on our raw
+         16 kHz audio (no MFCC needed) using Google Colab's free GPU.
+         A small classification head on top predicts the 8 classes.
+  Why  : Transformers see the whole clip at once (long-range patterns),
+         and transfer learning works well when our own data is small.
+
+STEP 8: TEST, EVALUATE AND COMPARE
+  How  : scikit-learn metrics on the test actors (21-24):
+           - Accuracy
+           - Macro F1 (main metric: treats all 8 emotions equally)
+           - Precision, Recall, Confusion Matrix (which emotions get
+             mixed up, e.g. calm vs neutral)
+  Compare : Part 1 (MFCC-CNN) vs Part 2 (wav2vec2) in one table.
+  Cross-dataset (optional) : test on TESS to see if the model works on
+                    new voices from a different dataset.
+
+STEP 9: DASHBOARD AND LIVE PREDICTION
+  What : A Streamlit web app.
+  Pages: dataset explorer, feature viewer, model results, and live
+         prediction (upload a clip or speak into the microphone).
+  How  : A live clip goes through the same cleaning steps as the
+         training data, then the better of the two models predicts it.
+         The page shows the emotion and the confidence for all 8.
+  Note : The dashboard says the system is a research prototype trained
+         on acted speech, not for medical, legal or hiring decisions.
+  Why  : Anyone can see and try the system without reading code.
+
+
+=========================================================
+WHY THESE NUMBERS AND CHOICES?
+=========================================================
+Some numbers (augmentation ranges, CNN size) are good starting
+points. We confirm them with EDA and the validation set.
+
+STEP 1: GET THE DATA
+  - RAVDESS : clean studio audio, nearly balanced (neutral has 96
+              clips, every other emotion 192), used in many papers.
+  - Labels from the file name : no manual labelling, no typos.
+  - SQLite  : one file, no server, built into Python, and we can
+              still use real SQL (e.g. "all angry clips by women").
+  - Licence : RAVDESS is CC BY-NC-SA 4.0 (non-commercial), so the
+              project is for academic use only.
+
+STEP 2: CLEAN THE AUDIO
+  Why 16 kHz?
+    - A sample rate keeps sounds up to half its value (Nyquist rule).
+      16 kHz keeps everything up to 8 kHz. Pitch, vowels and most
+      consonants are below 8 kHz (phone calls use even less).
+    - wav2vec2 was trained only on 16 kHz audio, so it needs exactly
+      this rate.
+    - RAVDESS is recorded at 48 kHz. 16 kHz is 3 times less data, so
+      everything runs faster with almost no useful sound lost.
+  Why mono?
+    - Emotion does not depend on left or right speaker.
+    - One channel is half the data of two.
+    - The pretrained model expects one channel.
+  Why reduce noise only lightly?
+    - Background hum carries no emotion, but strong noise removal can
+      distort the voice itself (we remove only half the noise).
+  Why remove silence at the start and end?
+    - Silence carries no emotion.
+    - Clips have different amounts of silence. Without trimming, the
+      model could learn "long silence = sad" from the recording,
+      not from the voice.
+  Why normalise the volume?
+    - Actors sat at different distances from the microphone (median
+      loudness from -52.9 dB to -34.9 dB per actor). Without it, the
+      model could learn "this mic is loud" instead of "this person
+      is angry".
+    - Tradeoff: loudness IS an emotion cue. Peak normalisation removes
+      only the overall level. The rise and fall of loudness inside
+      the clip (where the emotion is) is kept.
+  Why exactly 3 seconds?
+    - Training works in batches, and every clip in a batch must have
+      the same size.
+    - After trimming, the median sentence is 1.76 s long. Only 17
+      clips (1.2%) are longer than 3 s, and they lose 0.23 s on
+      average. 3.5 s would barely help.
+
+STEP 3: SPLIT BY ACTOR
+  Why by actor, not random?
+    - If one actor is in both train and test, the model can recognise
+      the PERSON instead of the EMOTION. Scores look high but fail on
+      new speakers.
+  Why 18 / 2 / 4 actors?
+    - About 75% / 8% / 17% of the data, a normal ratio.
+    - Odd-numbered actors are male, even-numbered are female.
+      Validation (19-20) = 1 man + 1 woman.
+      Test (21-24)       = 2 men + 2 women.
+      So every split is gender balanced.
+    - Validation is for tuning settings. Test is used only once at the
+      end. Otherwise we slowly tune to the test set without noticing.
+
+STEP 4: DATA AUGMENTATION
+  Why augment?
+    - 1,080 clips is small for deep learning. The model would memorise
+      them (overfit). Augmentation teaches it that the same emotion
+      can sound slightly different.
+  Why small changes only?
+    - Pitch +/-2 semitones : pitch is an emotion cue. A big shift could
+      make a sad voice sound excited, and the label would be wrong.
+    - Speed 0.9x to 1.1x   : speaking speed is also an emotion cue
+      (angry/fearful = fast, sad = slow). +/-10% is safe; 1.5x is not.
+    - Noise                : real microphones are not studio-clean.
+  Why only on training data?
+    - The test must measure real, untouched audio.
+
+STEP 5: EXTRACT MFCC FEATURES
+  Why 25 ms frames?
+    - Over about 20-30 ms the shape of the mouth and throat hardly
+      changes, so the sound is stable enough to analyse.
+    - 25 ms is the standard in speech processing.
+  Why a 10 ms hop?
+    - Frames overlap, so quick events are not missed.
+    - At 16 kHz: 400 samples per frame, 160 per hop,
+      about 300 frames for a 3 s clip.
+  Why STFT?
+    - Emotion shows in WHICH frequencies are present and how they
+      change. STFT turns the sound wave into frequencies, frame by
+      frame. MFCC is computed from it.
+  Why MFCC?
+    - 40 MFCC : voice quality on the mel scale, which matches how human
+                hearing works. 40 = enough detail, not too much noise.
+    - + Delta and Delta-Delta : emotion is often in the CHANGE (a voice
+                rising in anger), not only in the sound itself.
+    - The result is a 120 x 300 "picture" per clip, which suits a CNN.
+  Why scale with training data only?
+    - If test data helped set the scale, test information would leak
+      into training and the score would be too optimistic.
+  Why Parquet?
+    - Feature extraction is slow. Parquet is compressed, column based
+      and loads fast in pandas, so we extract once and reuse it.
+
+STEP 6: PART 1 - MFCC-CNN
+  - CNN           : good at finding local patterns in a 2D "picture",
+                    here time x MFCC. Emotion shows as short bursts.
+  - Pooling       : shrinks the picture and keeps the strongest
+                    signals, so the model is smaller and faster.
+  - Dropout       : switches off random neurons while training, so the
+                    model cannot memorise the small training set.
+  - Early stopping: training stops when the validation score stops
+                    improving, before the model starts to overfit.
+  - Small model   : 1,080 clips cannot train millions of weights.
+
+STEP 7: PART 2 - WAV2VEC 2.0
+  - Pretrained      : wav2vec2 learned from 960 hours of speech without
+                      any labels. Our 1,080 clips cannot teach that
+                      much, so we reuse its knowledge (transfer
+                      learning).
+  - Why wav2vec2    : it learns straight from the raw sound wave, so it
+                      can find voice patterns that MFCC misses. It is
+                      widely used in SER research.
+  - wav2vec2-base   : about 95M parameters, fits the free Colab T4 GPU.
+                      "large" is slower and overfits more easily on
+                      small data.
+  - Colab           : fine-tuning a Transformer on a laptop CPU would
+                      take days. The free GPU makes it practical.
+
+STEP 8: TEST, EVALUATE AND COMPARE
+  Why Macro F1 as the main metric?
+    - In RAVDESS, NEUTRAL has only 96 clips; every other emotion has
+      192 (neutral has no "strong" intensity). Accuracy can look good
+      even if neutral fails. Macro F1 gives every emotion equal
+      weight, so a weak emotion cannot hide.
+  Why a confusion matrix?
+    - It shows WHICH emotions get mixed up (e.g. calm vs neutral),
+      which we can explain in the report.
+  Why compare the two parts?
+    - Both use the same clips and the same test actors, so the
+      comparison is fair. It shows how much a pretrained Transformer
+      improves on hand-crafted MFCC features.
+  Why TESS (optional)?
+    - Different recording setup and different speakers, so it tests
+      whether the model works on truly new data.
+    - Note: TESS has 7 emotions and NO "calm", so we compare only the
+      7 shared emotions.
+    - Note: TESS has only 2 female speakers. Expect lower scores and
+      report them honestly.
+
+STEP 9: DASHBOARD
+  - Streamlit       : pure Python, no HTML or JavaScript needed, so the
+                      whole team can build pages.
+  - Live prediction : proves the system works on new voices outside the
+                      dataset, and is the best part of the demo.
+  - Same cleaning   : a live clip must be prepared exactly like the
+                      training clips, or the prediction is unreliable.
+
+
+=========================================================
+SUPPORTING TOOLS
+=========================================================
+Language        : Python (main), SQL (database queries)
+Python version  : venv uses Python 3.14; if PyTorch does not support it
+                  yet, we use a Python 3.12 environment
+Coding          : VS Code, Jupyter Notebook, Google Colab
+Hardware        : Laptop CPU for small work; Colab free T4 GPU for
+                  wav2vec2; microphone for live demo
+Setup           : Python virtual environment (venv) + pip
+Settings        : One YAML file (PyYAML) holds all settings
+Saved files     : WAV (audio), Parquet (MFCC features), SQLite
+                  (labels, results), Pickle (scaler),
+                  .pt (PyTorch model checkpoints)
+Version control : Git + GitHub (track changes, teamwork, backup)
+Debugging       : VS Code debugger
+
+
+=========================================================
+HOW WE KEEP RESULTS HONEST (DATA INTEGRITY)
+=========================================================
+1. Split by actor  -> test voices are never seen in training
+2. Augment only training data
+3. Scale features using training data statistics only (no test info leaks)
+4. Validate every audio file before use
+5. Fixed random seed (42) -> same results every time we run
+6. Log every experiment in SQLite -> every result can be traced

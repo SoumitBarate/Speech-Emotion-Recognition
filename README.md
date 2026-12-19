@@ -4,19 +4,21 @@ This project listens to a short English speech clip and predicts one of **8 emot
 neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 
 **Dataset:** RAVDESS. It has 1,440 clips from 24 actors (12 male, 12 female).
+**Main reference:** Akinpelu & Viriri, *Deep Learning Framework for Speech Emotion Classification: A Survey*, IEEE Access, 2024.
+**Requirements:** `SRS_Human_Emotion_Recognition_SER.docx` (version 1.1). This README follows it.
 
 ---
 
 ## Progress
 
-**Last updated:** 2026-12-19. **Done:** Steps 1–2. **Next:** Step 3 (split by actor).
+**Last updated:** 2026-12-19. **Done:** Steps 1–3. **Next:** Step 4 (augment).
 
 | Step | Status | Code | Output |
 |---|---|---|---|
 | 1. Read the data | ✅ Done | `src/ingest.py` | `ser.db` → table `clips` |
 | 2. Explore and clean | ✅ Done | `src/preprocess.py`, `src/eda.py` | `processed/clean/`, `ser.db` → table `clean_clips`, `reports/figures/01–05` |
-| 3. Split by actor | ⏳ Next | | |
-| 4. Augment | Not started | | |
+| 3. Split by actor | ✅ Done | `src/split.py` | `ser.db` → table `splits`, `split` column in `clean_data/metadata.csv` |
+| 4. Augment | ⏳ Next | | |
 | 5. Extract MFCC features | Not started | | |
 | 6. **Part 1:** MFCC-CNN | Not started | | |
 | 7. **Part 2:** wav2vec2 fine-tuning | Not started | | |
@@ -48,6 +50,13 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 **`clean_clips` table** (joins to `clips` on clip_id): clean_path, orig_duration_s, trimmed_duration_s, lead_silence_s, trail_silence_s, orig_peak, orig_rms_db, clean_rms_db, cut_s, pad_s.
 
 **Charts** (`reports/figures/`): 01 class balance, 02 clip lengths before/after trimming, 03 speech length per emotion, 04 loudness per actor, 05 loudness per emotion after normalisation.
+
+### Step 3 results
+- Actor lists are in `config.yaml` (`split:`). The script stops if an actor is missing, in two splits, or if a split is not gender balanced.
+- Train: actors 01–18, 1,080 clips (540 male / 540 female). Validation: actors 19–20, 120 clips (60 / 60). Test: actors 21–24, 240 clips (120 / 120).
+- Every split has the same emotion mix: 8 clips per emotion per actor (4 for neutral).
+
+**`splits` table** (joins to `clips` and `clean_clips` on clip_id): clip_id, actor, split (`train` / `val` / `test`).
 
 ---
 
@@ -209,4 +218,4 @@ python src/train.py --model wav2vec2  # Step 7 (Part 2, use Colab)
 python src/evaluate.py                # Step 8
 streamlit run dashboard/app.py        # Step 9
 ```
-Scripts for Steps 3–9 do not exist yet; the names above are the plan.
+Scripts for Steps 4–9 do not exist yet; the names above are the plan.

@@ -5,6 +5,7 @@ paths:
   database: ser.db            # SQLite: metadata, results
   clean_dir: processed/clean  # Step 2 output: cleaned 16 kHz mono clips (generated)
   figures_dir: reports/figures  # EDA and result charts (generated)
+  augmented_dir: processed/augmented  # Step 4 output: augmented training clips (generated)
 
 # Step 1: ingest
 ingest:
@@ -29,6 +30,12 @@ split:
   train: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
   val: [19, 20]
   test: [21, 22, 23, 24]
+
+# Step 4: augment (training clips only; one new clip per type per training clip)
+augment:
+  noise_snr_db: [15, 30]      # add white noise at a random SNR in this range (relative to speech)
+  pitch_semitones: [0.5, 2.0] # shift up or down (random sign) by this many semitones
+  speed_change: [0.03, 0.10]  # faster or slower (random sign) by 3-10 %, i.e. rate 0.90-1.10; pitch kept
 
 # RAVDESS file name codes: MM-VV-EE-II-SS-RR-AA.wav
 labels:

@@ -1,0 +1,18 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Data (too large for GitHub; share separately, e.g. Google Drive)
+dataset/
+processed/
+clean_data/*/
+*.wav
+features/
+models/
+
+# Generated database (rebuild with src/ingest.py and src/preprocess.py)
+ser.db
+
+# Office lock files
+~$*

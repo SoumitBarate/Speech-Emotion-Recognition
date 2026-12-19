@@ -24,6 +24,12 @@ preprocess:
   clip_seconds: 3.0           # fixed length; confirmed by EDA (only 17 clips, 1.2%, lose speech)
   cut_from: start             # if longer: keep the first clip_seconds (start) or the middle (center)
 
+# Step 3: split by actor (no actor appears in two splits; odd = male, even = female)
+split:
+  train: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+  val: [19, 20]
+  test: [21, 22, 23, 24]
+
 # RAVDESS file name codes: MM-VV-EE-II-SS-RR-AA.wav
 labels:
   emotions:

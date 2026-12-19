@@ -6,6 +6,7 @@ paths:
   clean_dir: processed/clean  # Step 2 output: cleaned 16 kHz mono clips (generated)
   figures_dir: reports/figures  # EDA and result charts (generated)
   augmented_dir: processed/augmented  # Step 4 output: augmented training clips (generated)
+  features_dir: features      # Step 5 output: MFCC Parquet files + scaler (generated)
 
 # Step 1: ingest
 ingest:
@@ -36,6 +37,15 @@ augment:
   noise_snr_db: [15, 30]      # add white noise at a random SNR in this range (relative to speech)
   pitch_semitones: [0.5, 2.0] # shift up or down (random sign) by this many semitones
   speed_change: [0.03, 0.10]  # faster or slower (random sign) by 3-10 %, i.e. rate 0.90-1.10; pitch kept
+
+# Step 5: MFCC features (40 MFCC + delta + delta-delta = 120 values per frame)
+features:
+  frame_ms: 25                # window length: 25 ms = 400 samples at 16 kHz
+  hop_ms: 10                  # step between frames: 10 ms = 160 samples -> 301 frames for 3 s
+  n_fft: 512                  # FFT size (next power of 2 above the 400-sample window)
+  n_mels: 64                  # mel filters the MFCCs are computed from
+  n_mfcc: 40
+  delta_width: 9              # frames used to compute delta and delta-delta
 
 # RAVDESS file name codes: MM-VV-EE-II-SS-RR-AA.wav
 labels:

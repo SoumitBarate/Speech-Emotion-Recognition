@@ -11,7 +11,7 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 
 ## Progress
 
-**Last updated:** 2026-12-19. **Done:** Steps 1–4. **Next:** Step 5 (MFCC features).
+**Last updated:** 2026-12-19. **Done:** Steps 1–5. **Next:** Step 6 (Part 1: MFCC-CNN).
 
 | Step | Status | Code | Output |
 |---|---|---|---|
@@ -19,13 +19,13 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 | 2. Explore and clean | ✅ Done | `src/preprocess.py`, `src/eda.py` | `processed/clean/`, `ser.db` → table `clean_clips`, `reports/figures/01–05` |
 | 3. Split by actor | ✅ Done | `src/split.py` | `ser.db` → table `splits`, `split` column in `clean_data/metadata.csv` |
 | 4. Augment | ✅ Done | `src/augment.py` | `processed/augmented/`, `ser.db` → table `augmented_clips` |
-| 5. Extract MFCC features | ⏳ Next | | |
-| 6. **Part 1:** MFCC-CNN | Not started | | |
+| 5. Extract MFCC features | ✅ Done | `src/features.py` | `features/train.parquet`, `val.parquet`, `test.parquet`, `scaler.json` |
+| 6. **Part 1:** MFCC-CNN | ⏳ Next | | |
 | 7. **Part 2:** wav2vec2 fine-tuning | Not started | | |
 | 8. Evaluate and compare | Not started | | |
 | 9. Dashboard | Not started | | |
 
-**Environment:** Local `.venv` with Python 3.14.3. Installed so far (pinned in `requirements.txt`): soundfile, PyYAML, numpy (2.5), pandas, librosa (1.0), noisereduce, matplotlib, seaborn, scikit-learn. PyTorch, Transformers, pyarrow and Streamlit are **not installed yet**; add each when its step starts. Check PyTorch support for Python 3.14 when Step 6 starts; if there is none, use a Python 3.12 environment. All settings live in `config.yaml`.
+**Environment:** Local `.venv` with Python 3.14.3. Installed so far (pinned in `requirements.txt`): soundfile, PyYAML, numpy (2.5), pandas, librosa (1.0), noisereduce, matplotlib, seaborn, scikit-learn. pyarrow (26.0.1, Step 5) is installed. PyTorch, Transformers and Streamlit are **not installed yet**; add each when its step starts. Check PyTorch support for Python 3.14 when Step 6 starts; if there is none, use a Python 3.12 environment. All settings live in `config.yaml`.
 
 **Working method:** One step at a time. Each step is reviewed before the next one starts.
 
@@ -67,6 +67,23 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 - Saved as float32 WAV in `processed/augmented/Actor_XX/<name>_<type>.wav`.
 
 **`augmented_clips` table** (joins to `clips` on clip_id): aug_id, clip_id, aug_type (`noise` / `pitch` / `speed`), param (SNR dB / semitones / rate), aug_path.
+
+### Step 5 results
+- Settings (in `config.yaml`, `features:`): 25 ms window (400 samples), 10 ms hop (160 samples), FFT size 512, 64 mel filters, 40 MFCC + Δ + ΔΔ (delta width 9).
+- Each clip gives a **301 × 120** matrix (301 frames for 3 s; 120 values per frame). All 4,680 clips gave the same shape, with no NaN or infinite values.
+- Scaling: each of the 120 values is scaled to mean 0, std 1 using the **training clips only** (clean + augmented, 4,320 clips). Val and test use the same numbers. After scaling, val/test have std 1.12 / 1.10: they are new voices and not augmented, so this small difference is expected.
+- Files in `features/` (Parquet, zstd compressed):
+
+| File | Clips | Size |
+|---|---|---|
+| `train.parquet` | 4,320 (1,080 clean + 1,080 each of noise / pitch / speed) | 416 MB |
+| `val.parquet` | 120 (clean) | 11 MB |
+| `test.parquet` | 240 (clean) | 21 MB |
+| `scaler.json` | training mean/std for the 120 values, plus the settings | small |
+
+- Columns: clip_id, aug_type (`none` for clean clips), actor, gender, emotion, label (0–7 = emotion_code − 1), split, features (301 × 120 float32, stored flat; the shape is saved in the file metadata as `feature_shape`).
+- To load: `X = np.asarray(table.column("features").combine_chunks().flatten()).reshape(len(table), 301, 120)`.
+- `scaler.json` is also used by the dashboard to process a new clip the same way.
 
 ---
 
@@ -229,4 +246,4 @@ python src/train.py --model wav2vec2  # Step 7 (Part 2, use Colab)
 python src/evaluate.py                # Step 8
 streamlit run dashboard/app.py        # Step 9
 ```
-Scripts for Steps 5–9 do not exist yet; the names above are the plan.
+Scripts for Steps 6–9 do not exist yet; the names above are the plan.

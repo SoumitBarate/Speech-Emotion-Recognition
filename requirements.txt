@@ -14,9 +14,9 @@ noisereduce==3.0.3
 matplotlib==3.11.2
 seaborn==0.13.2
 
-# Steps 4-5: augmentation, MFCC features (Parquet)
-audiomentations
-pyarrow
+# Step 4 (augmentation) uses librosa and numpy only.
+# Step 5: MFCC features (Parquet)
+pyarrow==26.0.1
 
 # Steps 6-8: Part 1 MFCC-CNN, Part 2 wav2vec2 fine-tuning, evaluation
 scikit-learn==1.9.1

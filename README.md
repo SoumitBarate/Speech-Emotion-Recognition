@@ -11,21 +11,21 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 
 ## Progress
 
-**Last updated:** 2026-12-19. **Done:** Steps 1–3. **Next:** Step 4 (augment).
+**Last updated:** 2026-12-19. **Done:** Steps 1–4. **Next:** Step 5 (MFCC features).
 
 | Step | Status | Code | Output |
 |---|---|---|---|
 | 1. Read the data | ✅ Done | `src/ingest.py` | `ser.db` → table `clips` |
 | 2. Explore and clean | ✅ Done | `src/preprocess.py`, `src/eda.py` | `processed/clean/`, `ser.db` → table `clean_clips`, `reports/figures/01–05` |
 | 3. Split by actor | ✅ Done | `src/split.py` | `ser.db` → table `splits`, `split` column in `clean_data/metadata.csv` |
-| 4. Augment | ⏳ Next | | |
-| 5. Extract MFCC features | Not started | | |
+| 4. Augment | ✅ Done | `src/augment.py` | `processed/augmented/`, `ser.db` → table `augmented_clips` |
+| 5. Extract MFCC features | ⏳ Next | | |
 | 6. **Part 1:** MFCC-CNN | Not started | | |
 | 7. **Part 2:** wav2vec2 fine-tuning | Not started | | |
 | 8. Evaluate and compare | Not started | | |
 | 9. Dashboard | Not started | | |
 
-**Environment:** Local `.venv` with Python 3.14.3. Installed so far (pinned in `requirements.txt`): soundfile, PyYAML, numpy (2.5), pandas, librosa (1.0), noisereduce, matplotlib, seaborn, scikit-learn. PyTorch, Transformers, pyarrow, audiomentations and Streamlit are **not installed yet**; add each when its step starts. Check PyTorch support for Python 3.14 when Step 6 starts; if there is none, use a Python 3.12 environment. All settings live in `config.yaml`.
+**Environment:** Local `.venv` with Python 3.14.3. Installed so far (pinned in `requirements.txt`): soundfile, PyYAML, numpy (2.5), pandas, librosa (1.0), noisereduce, matplotlib, seaborn, scikit-learn. PyTorch, Transformers, pyarrow and Streamlit are **not installed yet**; add each when its step starts. Check PyTorch support for Python 3.14 when Step 6 starts; if there is none, use a Python 3.12 environment. All settings live in `config.yaml`.
 
 **Working method:** One step at a time. Each step is reviewed before the next one starts.
 
@@ -57,6 +57,16 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 - Every split has the same emotion mix: 8 clips per emotion per actor (4 for neutral).
 
 **`splits` table** (joins to `clips` and `clean_clips` on clip_id): clip_id, actor, split (`train` / `val` / `test`).
+
+### Step 4 results
+- Only the 1,080 training clips are augmented; the script reads the `splits` table and refuses val/test clips.
+- One new clip of each type per training clip: **noise** (white noise, SNR 15–30 dB relative to the speech), **pitch** (±0.5–2 semitones), **speed** (rate 0.90–1.10, pitch kept). Settings are in `config.yaml` (`augment:`); random values use `seed: 42`.
+- Each new clip is made 3.0 s again and peak-normalised to 0.95, like the clean clips. Checked: all 3,240 files are 3.0 s at 16 kHz, with no silent or broken audio.
+- Done with librosa and NumPy (already installed), so `audiomentations` is not needed.
+- **Training set for Step 5:** 1,080 clean + 3,240 augmented = 4,320 clips. Validation (120) and test (240) stay clean only.
+- Saved as float32 WAV in `processed/augmented/Actor_XX/<name>_<type>.wav`.
+
+**`augmented_clips` table** (joins to `clips` on clip_id): aug_id, clip_id, aug_type (`noise` / `pitch` / `speed`), param (SNR dB / semitones / rate), aug_path.
 
 ---
 
@@ -106,6 +116,7 @@ Split by **actor**, not by clip. Then the model is tested only on voices it has 
 
 ### Step 4: Augment (training clips only)
 Make extra training clips by adding noise, shifting the pitch (±2 semitones) and changing the speed (0.9× to 1.1×). Never augment validation or test clips.
+Augmentation happens before feature extraction, so Step 5 extracts features once from the clean and augmented WAV files together.
 
 ### Step 5: Extract MFCC features (for Part 1)
 Cut the audio into 25 ms frames with a 10 ms hop, then apply the Fourier transform (STFT). From each frame, take **40 MFCC + Δ + ΔΔ = 120 values**. A 3 s clip gives about 300 frames.
@@ -169,7 +180,7 @@ If time runs short, drop the TESS test first.
 | Purpose | Tool |
 |---|---|
 | Language | Python 3 (venv uses 3.14; fall back to 3.12 if PyTorch needs it), SQL |
-| Audio | librosa, soundfile, audiomentations, noisereduce |
+| Audio | librosa (also used for augmentation), soundfile, noisereduce |
 | Data | NumPy, pandas |
 | Configuration | PyYAML (`config.yaml`) |
 | Storage | Parquet (PyArrow), SQLite |
@@ -218,4 +229,4 @@ python src/train.py --model wav2vec2  # Step 7 (Part 2, use Colab)
 python src/evaluate.py                # Step 8
 streamlit run dashboard/app.py        # Step 9
 ```
-Scripts for Steps 4–9 do not exist yet; the names above are the plan.
+Scripts for Steps 5–9 do not exist yet; the names above are the plan.

@@ -4,13 +4,12 @@ This project listens to a short English speech clip and predicts one of **8 emot
 neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 
 **Dataset:** RAVDESS. It has 1,440 clips from 24 actors (12 male, 12 female).
-**Main reference:** Akinpelu & Viriri, *Deep Learning Framework for Speech Emotion Classification: A Survey*, IEEE Access, 2024 (in `research-papers/`).
 
 ---
 
 ## Progress
 
-**Last updated:** 2026-12-09. **Done:** Steps 1–2. **Next:** Step 3 (split by actor).
+**Last updated:** 2026-12-19. **Done:** Steps 1–2. **Next:** Step 3 (split by actor).
 
 | Step | Status | Code | Output |
 |---|---|---|---|
@@ -18,17 +17,17 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 | 2. Explore and clean | ✅ Done | `src/preprocess.py`, `src/eda.py` | `processed/clean/`, `ser.db` → table `clean_clips`, `reports/figures/01–05` |
 | 3. Split by actor | ⏳ Next | | |
 | 4. Augment | Not started | | |
-| 5. Extract features | Not started | | |
-| 6. SVM baseline | Not started | | |
-| 7. CNN-BiLSTM | Not started | | |
-| 8. wav2vec2 | Not started | | |
-| 9. Fusion | Not started | | |
-| 10. Evaluate | Not started | | |
-| 11. Dashboard | Not started | | |
+| 5. Extract MFCC features | Not started | | |
+| 6. **Part 1:** MFCC-CNN | Not started | | |
+| 7. **Part 2:** wav2vec2 fine-tuning | Not started | | |
+| 8. Evaluate and compare | Not started | | |
+| 9. Dashboard | Not started | | |
 
-**Environment:** Local `.venv` with Python 3.14.3. Installed so far: soundfile, PyYAML, numpy (2.5), pandas, librosa (1.0), noisereduce, matplotlib, seaborn. PyTorch, Transformers, scikit-learn, pyarrow, audiomentations and Streamlit are **not installed yet**; add each when its step starts. Check PyTorch support for Python 3.14 when Step 7 starts. All settings live in `config.yaml`.
+**Environment:** Local `.venv` with Python 3.14.3. Installed so far (pinned in `requirements.txt`): soundfile, PyYAML, numpy (2.5), pandas, librosa (1.0), noisereduce, matplotlib, seaborn, scikit-learn. PyTorch, Transformers, pyarrow, audiomentations and Streamlit are **not installed yet**; add each when its step starts. Check PyTorch support for Python 3.14 when Step 6 starts; if there is none, use a Python 3.12 environment. All settings live in `config.yaml`.
 
 **Working method:** One step at a time. Each step is reviewed before the next one starts.
+
+**Shared clean data:** `clean_data/` holds a copy of the 1,440 cleaned clips with `metadata.csv` and a `README.txt`, ready to hand over for feature extraction. The audio is too large for GitHub, so it is shared separately (for example on Google Drive).
 
 ### Step 1 results
 - 1,440 clips, all valid (readable, 48 kHz, non-empty, actor in the file name matches the folder).
@@ -54,26 +53,20 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 
 ## How it works
 
+The project has **two parts**. Both use the same cleaned clips and the same split by actor, so their results can be compared fairly.
+
 ```
-Audio → Clean → Augment → Features ─→ CNN-BiLSTM ─┐
-                    │                             ├─→ Fusion → Emotion → Dashboard
-                    └───────────────→ wav2vec2 ───┘
+                         ┌─→ Augment → MFCC features → CNN ─────────┐   Part 1
+Audio → Clean → Split ───┤                                          ├─→ Evaluate & compare → Dashboard
+                         └─→ wav2vec2 fine-tuning (raw audio) ──────┘   Part 2
 ```
 
-| Branch | Input | What it learns |
-|---|---|---|
-| **CNN-BiLSTM** | Hand-crafted audio features | *How* the voice sounds: pitch, loudness, tone |
-| **wav2vec2** | Raw audio | Deep voice patterns learned from large amounts of speech |
+| Part | Input | Model | Goal |
+|---|---|---|---|
+| **Part 1: MFCC-CNN** | MFCC features (hand-crafted) | CNN | First, reliable accuracy with the classic deep learning approach |
+| **Part 2: advanced SER** | Raw 16 kHz audio | wav2vec2 fine-tuned, 8 classes | Better accuracy from a pretrained Transformer |
 
-Each part of the model has one job:
-
-| Part | Role |
-|---|---|
-| **CNN** | Local audio patterns (short bursts across nearby frames) |
-| **BiLSTM** | Temporal patterns (how the voice changes over the clip) |
-| **Transformer** (wav2vec2) | Long-range relationships across the whole clip |
-
-- **Core model:** CNN-BiLSTM + wav2vec2. All main results come from this.
+The Part 1 result is the reference: Part 2 shows how much a pretrained model improves on hand-crafted features. The better model is used for live prediction on the dashboard.
 
 ---
 
@@ -82,14 +75,15 @@ Each part of the model has one job:
 ### Step 1: Read the data
 - Read every `.wav` file in `dataset/`.
 - Get the labels from the file name. Example: `03-01-05-02-01-02-14.wav` means emotion 05 (angry), intensity 02 (strong), actor 14.
+- Check each file: it opens, it is 48 kHz, it is not empty, and the actor in the file name matches the folder.
 - Save the clip list in a SQLite database (`ser.db`).
 
 ### Step 2: Explore and clean
 - Check class balance, clip lengths and volume.
 - Convert each clip to 16 kHz mono.
+- Reduce background noise lightly (`noisereduce`). Strong noise removal can distort the voice.
 - Remove the silence at the start and end.
 - Normalise the volume.
-- Reduce background noise lightly (`noisereduce`). Strong noise removal can distort the voice.
 - Pad or cut each clip to 3 seconds.
 
 ### Step 3: Split by actor
@@ -99,54 +93,34 @@ Each part of the model has one job:
 | Validation | 19–20 | 120 |
 | Test | 21–24 | 240 |
 
-Split by **actor**, not by clip. Then the model is tested only on voices it has never heard, and the score is honest.
+Split by **actor**, not by clip. Then the model is tested only on voices it has never heard, and the score is honest. Every split is gender balanced.
 
 ### Step 4: Augment (training clips only)
 Make extra training clips by adding noise, shifting the pitch (±2 semitones) and changing the speed (0.9× to 1.1×). Never augment validation or test clips.
 
-### Step 5: Extract features
-Cut the audio into 25 ms frames with a 10 ms hop, then apply the Fourier transform (STFT). From each frame, take **143 features**:
+### Step 5: Extract MFCC features (for Part 1)
+Cut the audio into 25 ms frames with a 10 ms hop, then apply the Fourier transform (STFT). From each frame, take **40 MFCC + Δ + ΔΔ = 120 values**. A 3 s clip gives about 300 frames.
 
-| Feature | Count | Meaning |
-|---|---|---|
-| MFCC + Δ + ΔΔ | 120 | Voice quality and how it changes |
-| Chroma | 12 | Tone pattern |
-| Spectral contrast | 7 | Clear or breathy voice |
-| Pitch (F0) | 1 | How high or low the voice is |
-| Zero crossing rate | 1 | Noisiness |
-| RMS energy | 1 | Loudness |
+Scale the features using training-set statistics only. Save them in **Parquet** files so this slow step runs only once.
 
-Save the features in **Parquet** files so this slow step runs only once.
+### Step 6: Part 1: MFCC-CNN
+1. **CNN:** convolution and pooling layers read the MFCC frames of a clip and learn local patterns across time and frequency.
+2. **Classifier:** fully connected layers with dropout and a softmax output predict one of the 8 emotions.
+3. Train on actors 01–18, and use actors 19–20 for early stopping and tuning.
+4. **Check the accuracy** (and macro F1) on the test actors 21–24. This is the Part 1 result.
 
-### Step 6: Baseline model
-Train a simple **SVM** on summary statistics of each clip. The deep learning models must beat it.
+### Step 7: Part 2: wav2vec2 fine-tuning (advanced SER)
+`facebook/wav2vec2-base` reads the raw 16 kHz audio (no hand-crafted features). A small classification head on top predicts the **8 emotion classes**. Fine-tune it on Google Colab (free GPU). Save the checkpoint and the predicted probabilities.
 
-### Step 7: CNN-BiLSTM branch
-1. **CNN:** 1D convolution layers slide over the 143 features frame by frame and pick up local patterns (short bursts of pitch or energy).
-2. **BiLSTM:** a 2-layer bidirectional LSTM reads the CNN output and learns how these patterns change over time.
-3. **Attention:** shows which part of the clip mattered most.
-
-Also train a plain BiLSTM (without the CNN) to check that the CNN actually helps.
-
-### Step 8: wav2vec2 branch
-`facebook/wav2vec2-base` reads the raw 16 kHz audio and gives a voice embedding. A small classifier head on top predicts the emotion. Fine-tune it on Google Colab (free GPU).
-
-### Step 9: Fusion
-Combine the two branches. Build in this order:
-1. **Late fusion:** average the predictions of each branch (the core model)
-2. **Early fusion:** join the embeddings, then classify
-3. **Gated fusion:** the model learns which branch to trust for each clip
-
-Test each branch alone, then both together (ablation).
-
-### Step 10: Evaluate
-- Test every model on actors 21–24.
+### Step 8: Evaluate and compare
+- Test both models once on actors 21–24.
 - **Main metric:** macro F1, which treats all 8 emotions equally.
-- Also report accuracy, a confusion matrix and per-class scores.
-- Extra check: test on the **TESS** dataset (new voices, never used for training).
+- Also report accuracy, precision, recall, a confusion matrix and per-class scores.
+- Compare Part 1 and Part 2 in one results table.
+- Optional extra check: test on the **TESS** dataset (new voices, never used for training; only the 7 emotions it shares with RAVDESS).
 
-### Step 11: Dashboard
-A **Streamlit** web app with these pages: dataset explorer, feature viewer, model results, and live prediction (upload or record a clip).
+### Step 9: Dashboard
+A **Streamlit** web app with these pages: dataset explorer, feature viewer, model results, and live prediction (upload or record a clip) using the better model.
 
 ---
 
@@ -154,11 +128,8 @@ A **Streamlit** web app with these pages: dataset explorer, feature viewer, mode
 
 | Model | Accuracy | Macro F1 | TESS Accuracy |
 |---|---|---|---|
-| SVM (baseline) | | | |
-| BiLSTM (no CNN) | | | |
-| CNN-BiLSTM | | | |
-| wav2vec2 | | | |
-| **CNN-BiLSTM + wav2vec2 (core)** | | | |
+| Part 1: MFCC-CNN | | | |
+| Part 2: wav2vec2 (fine-tuned) | | | |
 
 ---
 
@@ -167,15 +138,13 @@ A **Streamlit** web app with these pages: dataset explorer, feature viewer, mode
 | Weeks | Work |
 |---|---|
 | 1–2 | Setup, read the data, explore it, download TESS |
-| 3–4 | Cleaning, split, augmentation, features |
-| 5 | SVM baseline → **first result** |
-| 6–7 | CNN-BiLSTM (and plain BiLSTM for comparison) |
-| 8–9 | wav2vec2 |
-| 9–10 | Late fusion, ablation, TESS test → **core project done** |
-| 10 | Early and gated fusion |
+| 3–4 | Cleaning, split, augmentation, MFCC features |
+| 5–6 | **Part 1:** MFCC-CNN → **first accuracy result** |
+| 7–9 | **Part 2:** wav2vec2 fine-tuning on Colab |
+| 10 | Evaluate and compare both parts, TESS test → **core project done** |
 | 11–12 | Dashboard, report, slides |
 
-If time runs short, drop these first: gated fusion, early fusion, TESS.
+If time runs short, drop the TESS test first.
 
 ---
 
@@ -190,12 +159,12 @@ If time runs short, drop these first: gated fusion, early fusion, TESS.
 
 | Purpose | Tool |
 |---|---|
-| Language | Python 3.10+ |
+| Language | Python 3 (venv uses 3.14; fall back to 3.12 if PyTorch needs it), SQL |
 | Audio | librosa, soundfile, audiomentations, noisereduce |
 | Data | NumPy, pandas |
 | Configuration | PyYAML (`config.yaml`) |
 | Storage | Parquet (PyArrow), SQLite |
-| Machine learning | scikit-learn, PyTorch |
+| Machine learning | PyTorch (CNN, fine-tuning), scikit-learn (scaling, metrics) |
 | Pretrained model | Hugging Face Transformers (wav2vec2) |
 | Charts | matplotlib, seaborn, plotly |
 | Dashboard | Streamlit |
@@ -206,13 +175,14 @@ If time runs short, drop these first: gated fusion, early fusion, TESS.
 ## Project folders
 
 ```
-├── dataset/            RAVDESS audio (never modified)
+├── dataset/            RAVDESS audio (never modified; not in Git)
 ├── research-papers/
 ├── notebooks/          EDA and experiments
 ├── src/                pipeline code
 ├── processed/clean/    cleaned 16 kHz mono clips (generated)
+├── clean_data/         shareable copy of the clean clips + metadata.csv
 ├── reports/figures/    EDA and result charts (generated)
-├── features/           Parquet files (generated)
+├── features/           MFCC Parquet files (generated)
 ├── models/             saved models (generated)
 ├── dashboard/app.py    Streamlit app
 ├── config.yaml         all settings
@@ -229,14 +199,14 @@ python -m venv .venv
 pip install -r requirements.txt
 
 python src/ingest.py                  # Step 1
-python src/preprocess.py              # Steps 2–4
+python src/preprocess.py              # Step 2 (cleaning)
 python src/eda.py                     # Step 2 charts (after preprocess)
-python src/features.py                # Step 5
-python src/train.py --model svm       # Step 6
-python src/train.py --model lstm      # Step 7 (plain BiLSTM)
-python src/train.py --model cnn_lstm  # Step 7 (CNN-BiLSTM)
-python src/train.py --model wav2vec2  # Step 8 (use Colab)
-python src/train.py --model fusion    # Step 9
-python src/evaluate.py                # Step 10
-streamlit run dashboard/app.py        # Step 11
+python src/split.py                   # Step 3
+python src/augment.py                 # Step 4
+python src/features.py                # Step 5 (MFCC)
+python src/train.py --model cnn       # Step 6 (Part 1)
+python src/train.py --model wav2vec2  # Step 7 (Part 2, use Colab)
+python src/evaluate.py                # Step 8
+streamlit run dashboard/app.py        # Step 9
 ```
+Scripts for Steps 3–9 do not exist yet; the names above are the plan.

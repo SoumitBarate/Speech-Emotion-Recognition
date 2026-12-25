@@ -11,7 +11,7 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 
 ## Progress
 
-**Last updated:** 2026-12-19. **Done:** Steps 1–5. **Next:** Step 6 (Part 1: MFCC-CNN).
+**Last updated:** 2026-12-25. **Done:** Steps 1–6. **Next:** Step 7 (Part 2: wav2vec2).
 
 | Step | Status | Code | Output |
 |---|---|---|---|
@@ -20,12 +20,12 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 | 3. Split by actor | ✅ Done | `src/split.py` | `ser.db` → table `splits`, `split` column in `clean_data/metadata.csv` |
 | 4. Augment | ✅ Done | `src/augment.py` | `processed/augmented/`, `ser.db` → table `augmented_clips` |
 | 5. Extract MFCC features | ✅ Done | `src/features.py` | `features/train.parquet`, `val.parquet`, `test.parquet`, `scaler.json` |
-| 6. **Part 1:** MFCC-CNN | ⏳ Next | | |
-| 7. **Part 2:** wav2vec2 fine-tuning | Not started | | |
+| 6. **Part 1:** MFCC-CNN | ✅ Done | `src/train.py --model cnn` | `models/cnn.pt`, `cnn_history.csv`, `cnn_results.json`, `ser.db` → table `predictions`, `reports/figures/06–07` |
+| 7. **Part 2:** wav2vec2 fine-tuning | ⏳ Next | | |
 | 8. Evaluate and compare | Not started | | |
 | 9. Dashboard | Not started | | |
 
-**Environment:** Local `.venv` with Python 3.14.3. Installed so far (pinned in `requirements.txt`): soundfile, PyYAML, numpy (2.5), pandas, librosa (1.0), noisereduce, matplotlib, seaborn, scikit-learn. pyarrow (26.0.1, Step 5) is installed. PyTorch, Transformers and Streamlit are **not installed yet**; add each when its step starts. Check PyTorch support for Python 3.14 when Step 6 starts; if there is none, use a Python 3.12 environment. All settings live in `config.yaml`.
+**Environment:** Local `.venv` with Python 3.14.3. Installed so far (pinned in `requirements.txt`): soundfile, PyYAML, numpy (2.5), pandas, librosa (1.0), noisereduce, matplotlib, seaborn, scikit-learn, pyarrow (26.0.1, Step 5), PyTorch 2.11.0 with CUDA 12.8 (Step 6; trains on the local RTX 4060 Laptop GPU). Transformers and Streamlit are **not installed yet**; add each when its step starts. All settings live in `config.yaml`.
 
 **Working method:** One step at a time. Each step is reviewed before the next one starts.
 
@@ -84,6 +84,29 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 - Columns: clip_id, aug_type (`none` for clean clips), actor, gender, emotion, label (0–7 = emotion_code − 1), split, features (301 × 120 float32, stored flat; the shape is saved in the file metadata as `feature_shape`).
 - To load: `X = np.asarray(table.column("features").combine_chunks().flatten()).reshape(len(table), 301, 120)`.
 - `scaler.json` is also used by the dashboard to process a new clip the same way.
+
+### Step 6 results
+- Input: each clip is a 3-channel image (MFCC, Δ, ΔΔ), 40 coefficients × 301 frames.
+- Model (settings in `config.yaml`, `cnn:`): 4 conv blocks (32, 64, 128, 128 filters; conv 3×3 → batch norm → ReLU → max pool 2×2 → dropout 0.2), global average pooling, dense 128 with dropout 0.5, 8 outputs. 258,728 parameters.
+- Training: Adam (lr 0.001, weight decay 0.0001), batch 32, cross-entropy. The learning rate is halved when validation loss stops improving. Early stopping on validation macro F1 (patience 15). Seed 42.
+- Run: 32 epochs in 1 minute on the GPU. Best epoch 17 (validation macro F1 0.732). Training accuracy reached 0.875 and kept rising, so the model overfits.
+- **Test (actors 21–24, 240 clips, run once): accuracy 0.608, macro F1 0.571.**
+
+| Emotion | Precision | Recall | F1 |
+|---|---|---|---|
+| neutral | 0.296 | 0.500 | 0.372 |
+| calm | 0.566 | 0.938 | 0.706 |
+| happy | 0.375 | 0.188 | 0.250 |
+| sad | 0.421 | 0.250 | 0.314 |
+| angry | 0.722 | 0.812 | 0.765 |
+| fearful | 0.812 | 0.406 | 0.542 |
+| disgust | 0.926 | 0.781 | 0.847 |
+| surprised | 0.652 | 0.938 | 0.769 |
+
+- Best: disgust, surprised, angry, calm. Worst: happy, sad, neutral. Many clips are predicted as calm or neutral (calm recall 0.94 but precision 0.57). Biggest mix-ups: sad → calm (14 of 32), happy → surprised / neutral (8 and 7), fearful → happy / sad (7 each).
+- **The validation score is noisy.** It uses only 2 actors (120 clips), and validation F1 jumps between 0.39 and 0.73 from one epoch to the next. So the best epoch depends partly on luck, and the validation score (0.73) is much higher than the test score (0.57).
+- `predictions` table (joins to `clips` on clip_id): model, clip_id, split, label, pred, p_0–p_7 (probability per emotion). Step 8 reads it to compare the models.
+- Charts: `06_cnn_training.png` (loss, accuracy, F1 per epoch), `07_cnn_confusion.png` (test confusion matrix).
 
 ---
 
@@ -165,7 +188,7 @@ A **Streamlit** web app with these pages: dataset explorer, feature viewer, mode
 
 | Model | Accuracy | Macro F1 | TESS Accuracy |
 |---|---|---|---|
-| Part 1: MFCC-CNN | | | |
+| Part 1: MFCC-CNN | 0.608 | 0.571 | |
 | Part 2: wav2vec2 (fine-tuned) | | | |
 
 ---
@@ -246,4 +269,4 @@ python src/train.py --model wav2vec2  # Step 7 (Part 2, use Colab)
 python src/evaluate.py                # Step 8
 streamlit run dashboard/app.py        # Step 9
 ```
-Scripts for Steps 6–9 do not exist yet; the names above are the plan.
+`train.py --model cnn` works. Scripts for Steps 7–9 do not exist yet; the names above are the plan.

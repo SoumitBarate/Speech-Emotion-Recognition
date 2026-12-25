@@ -7,6 +7,7 @@ paths:
   figures_dir: reports/figures  # EDA and result charts (generated)
   augmented_dir: processed/augmented  # Step 4 output: augmented training clips (generated)
   features_dir: features      # Step 5 output: MFCC Parquet files + scaler (generated)
+  models_dir: models          # Step 6+ output: model checkpoints and results (generated)
 
 # Step 1: ingest
 ingest:
@@ -46,6 +47,19 @@ features:
   n_mels: 64                  # mel filters the MFCCs are computed from
   n_mfcc: 40
   delta_width: 9              # frames used to compute delta and delta-delta
+
+# Step 6: Part 1 MFCC-CNN. Input: 3 channels (MFCC, delta, delta-delta) x 40 coefficients x 301 frames
+cnn:
+  channels: [32, 64, 128, 128] # one conv block per entry: conv 3x3 -> batch norm -> ReLU -> max pool 2x2 -> dropout
+  conv_dropout: 0.2
+  hidden_units: 128           # dense layer after global average pooling
+  dense_dropout: 0.5
+  batch_size: 32
+  learning_rate: 0.001        # Adam
+  weight_decay: 0.0001
+  max_epochs: 80
+  patience: 15                # stop if validation macro F1 has not improved for this many epochs
+  lr_patience: 5              # halve the learning rate if validation loss has not improved for this many epochs
 
 # RAVDESS file name codes: MM-VV-EE-II-SS-RR-AA.wav
 labels:

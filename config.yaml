@@ -77,6 +77,13 @@ wav2vec2:
   grad_clip: 1.0
   bf16: true                  # mixed precision on the GPU (faster, less memory)
 
+# Step 8: evaluate and compare. Each model is trained once with `seed` (official run) and again with
+# each extra seed (python src/train.py --model <m> --seed <N>); scores are averaged over all runs.
+evaluate:
+  models: [cnn, wav2vec2]
+  extra_seeds: [1, 2]
+  results_dir: reports/results  # CSV and JSON tables (figures go to paths.figures_dir)
+
 # RAVDESS file name codes: MM-VV-EE-II-SS-RR-AA.wav
 labels:
   emotions:

@@ -11,7 +11,7 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 
 ## Progress
 
-**Last updated:** 2026-12-26. **Done:** Steps 1–7. **Next:** Step 8 (evaluate and compare).
+**Last updated:** 2026-12-26. **Done:** Steps 1–8 (TESS check not done). **Next:** Step 9 (dashboard).
 
 | Step | Status | Code | Output |
 |---|---|---|---|
@@ -22,10 +22,10 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 | 5. Extract MFCC features | ✅ Done | `src/features.py` | `features/train.parquet`, `val.parquet`, `test.parquet`, `scaler.json` |
 | 6. **Part 1:** MFCC-CNN | ✅ Done | `src/train.py --model cnn` | `models/cnn.pt`, `cnn_history.csv`, `cnn_results.json`, `ser.db` → table `predictions`, `reports/figures/06–07` |
 | 7. **Part 2:** wav2vec2 fine-tuning | ✅ Done | `src/train.py --model wav2vec2` | `models/wav2vec2.pt`, `wav2vec2_history.csv`, `wav2vec2_results.json`, `ser.db` → table `predictions`, `reports/figures/08–09` |
-| 8. Evaluate and compare | ⏳ Next | | |
-| 9. Dashboard | Not started | | |
+| 8. Evaluate and compare | ✅ Done (TESS optional, not done) | `src/train.py --seed N`, `src/evaluate.py` | `reports/results/*.csv`, `comparison.json`, `reports/figures/10–12` |
+| 9. Dashboard | 🔄 In progress: live prediction page done | `dashboard/app.py`, `src/predict.py` | Streamlit app |
 
-**Environment:** Local `.venv` with Python 3.14.3. Installed so far (pinned in `requirements.txt`): soundfile, PyYAML, numpy (2.5), pandas, librosa (1.0), noisereduce, matplotlib, seaborn, scikit-learn, pyarrow (26.0.1, Step 5), PyTorch 2.11.0 with CUDA 12.8 (Step 6; trains on the local RTX 4060 Laptop GPU), torchaudio 2.11.0 (Step 7; provides the pretrained wav2vec2-base, so the Hugging Face `transformers` library is not needed). Streamlit is **not installed yet**; add it when Step 9 starts. All settings live in `config.yaml`.
+**Environment:** Local `.venv` with Python 3.14.3. Installed so far (pinned in `requirements.txt`): soundfile, PyYAML, numpy (2.5), pandas, librosa (1.0), noisereduce, matplotlib, seaborn, scikit-learn, pyarrow (26.0.1, Step 5), PyTorch 2.11.0 with CUDA 12.8 (Step 6; trains on the local RTX 4060 Laptop GPU), torchaudio 2.11.0 (Step 7; provides the pretrained wav2vec2-base, so the Hugging Face `transformers` library is not needed). Streamlit 1.69.0 (Step 9, dashboard). All settings live in `config.yaml`.
 
 **Working method:** One step at a time. Each step is reviewed before the next one starts.
 
@@ -133,6 +133,46 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 - The validation score is still noisy (2 actors): validation F1 moved between 0.55 and 0.75 after epoch 3.
 - Charts: `08_wav2vec2_training.png`, `09_wav2vec2_confusion.png`. Test predictions are in the `predictions` table with `model = 'wav2vec2'`.
 
+### Step 8 results
+- **Why several runs:** one GPU run is not exactly repeatable, and with only 2 validation actors the chosen epoch changes a lot (see Step 6). So each model was trained **3 times** with seeds 42 (the official run), 1 and 2 (`python src/train.py --model <m> --seed N`; settings in `config.yaml`, `evaluate:`). Extra runs save only their results and predictions (`model = 'cnn_seed1'` etc.), not a checkpoint or charts. All 6 runs are scored on the same 240 test clips.
+- `src/evaluate.py` reads the `predictions` table and needs no GPU.
+
+| Run (test, actors 21–24) | CNN accuracy | CNN macro F1 | wav2vec2 accuracy | wav2vec2 macro F1 |
+|---|---|---|---|---|
+| seed 42 (official) | 0.608 | 0.571 | 0.733 | 0.717 |
+| seed 1 | 0.521 | 0.517 | 0.771 | 0.766 |
+| seed 2 | 0.617 | 0.595 | 0.758 | 0.746 |
+| **mean ± std** | **0.582 ± 0.053** | **0.561 ± 0.040** | **0.754 ± 0.019** | **0.743 ± 0.024** |
+
+- **wav2vec2 is clearly better:** +0.18 macro F1 on average, and its worst run (0.717) beats the CNN's best run (0.595). It is also more stable (std 0.024 vs 0.040).
+- **The gain is not luck.** With the same seed, the clips that only one model gets right are mostly wav2vec2's: 48 vs 18 (seed 42), 67 vs 7 (seed 1), 45 vs 11 (seed 2). McNemar's exact test gives p < 0.001 for every seed. The two models give the same answer on 60–68 % of clips.
+
+| Emotion | CNN F1 (mean) | wav2vec2 F1 (mean) |
+|---|---|---|
+| neutral | 0.352 | 0.657 |
+| calm | 0.650 | 0.829 |
+| happy | 0.340 | 0.614 |
+| sad | 0.403 | 0.628 |
+| angry | 0.681 | 0.812 |
+| fearful | 0.527 | 0.748 |
+| disgust | 0.698 | 0.826 |
+| surprised | 0.836 | 0.831 |
+
+- wav2vec2 is better on 7 of 8 emotions; surprised is a tie (both about 0.83, recall 94–97 %). The biggest gains are neutral (+0.31), happy (+0.27) and sad (+0.23). (In the single official run the CNN looked better on angry and disgust; over 3 runs it is not, and its disgust F1 ranges from 0.46 to 0.85.)
+- Mistakes both models still make (pooled confusion matrices, `12_compare_confusion.png`): sad → calm (CNN 39 %, wav2vec2 23 %), happy → surprised (17 %, 22 %), happy → neutral (23 %, 18 %), fearful → sad (20 %, 21 %). Calm is the easiest class for wav2vec2 (96 % recall) and attracts neutral and sad clips.
+- **Gender:** both models do better on the female test actors (22, 24): macro F1 CNN 0.604 vs 0.511 (male), wav2vec2 0.786 vs 0.693. With only 2 actors per gender, this may be about these voices rather than gender.
+- **Per actor** (macro F1, mean over runs): actor 23 is hardest (CNN 0.471, wav2vec2 0.689), actor 24 easiest (0.656, 0.802). wav2vec2 is better for every actor.
+- **Model for the dashboard:** wav2vec2 (`models/wav2vec2.pt`, the official seed-42 run).
+- Files in `reports/results/`: `run_scores.csv`, `model_comparison.csv` (mean, std, min, max), `per_class_f1.csv`, `group_f1.csv` (gender and actor), `agreement.csv` (same-seed comparison with McNemar p-value), `comparison.json` (everything, plus pooled confusion matrices).
+- Charts: `10_compare_runs.png` (every run), `11_compare_per_class_f1.png` (F1 per emotion with the range over runs), `12_compare_confusion.png` (pooled confusion matrices in %).
+- **Not done:** the optional TESS test on new voices (needs the TESS dataset downloaded first). Put on hold on 2026-12-26.
+
+### Step 9 progress (dashboard)
+- **Done: live prediction page** (`streamlit run dashboard/app.py`). Upload a clip (wav, flac, ogg or mp3) or pick one of the 240 RAVDESS test clips (actors 21–24, with the true emotion shown). Both models predict side by side: predicted emotion, confidence, a bar chart of all 8 probabilities (hover for values), and whether the models agree. The cleaned clip can be played back. Warnings appear if speech was cut at 3 s or almost no speech was found. Microphone recording is not included.
+- `src/predict.py` holds the prediction code (no Streamlit), so it can also be used from the command line: `python src/predict.py clip.wav`. A new clip goes through the same steps as training: Step 2 cleaning (`preprocess.clean_clip`), then Step 5 MFCC + scaling with `features/scaler.json` for the CNN, and the raw cleaned audio for wav2vec2. Both checkpoints are loaded once.
+- **Check:** running the predictor on the 240 original test files gave the same prediction as the saved Step 6/7 results for **every clip, for both models** (accuracy 0.608 and 0.733 again). So the dashboard processes new clips exactly like the training data. Prediction takes about 0.06 s per clip on the GPU.
+- Still to do (not started): dataset explorer, feature viewer, model results pages.
+
 ---
 
 ## How it works
@@ -209,12 +249,14 @@ A **Streamlit** web app with these pages: dataset explorer, feature viewer, mode
 
 ---
 
-## Results (to be filled in)
+## Results
+
+Test actors 21–24 (240 clips). Mean ± standard deviation over 3 training runs (seeds 42, 1, 2); the official seed-42 run is in brackets.
 
 | Model | Accuracy | Macro F1 | TESS Accuracy |
 |---|---|---|---|
-| Part 1: MFCC-CNN | 0.608 | 0.571 | |
-| Part 2: wav2vec2 (fine-tuned) | 0.733 | 0.717 | |
+| Part 1: MFCC-CNN | 0.582 ± 0.053 (0.608) | 0.561 ± 0.040 (0.571) | not done |
+| Part 2: wav2vec2 (fine-tuned) | **0.754 ± 0.019** (0.733) | **0.743 ± 0.024** (0.717) | not done |
 
 ---
 
@@ -291,7 +333,12 @@ python src/augment.py                 # Step 4
 python src/features.py                # Step 5 (MFCC)
 python src/train.py --model cnn       # Step 6 (Part 1)
 python src/train.py --model wav2vec2  # Step 7 (Part 2, about 3 min on the RTX 4060)
-python src/evaluate.py                # Step 8
-streamlit run dashboard/app.py        # Step 9
+python src/train.py --model cnn --seed 1       # Step 8: extra runs (seeds 1 and 2, both models)
+python src/train.py --model cnn --seed 2
+python src/train.py --model wav2vec2 --seed 1
+python src/train.py --model wav2vec2 --seed 2
+python src/evaluate.py                # Step 8 (comparison)
+streamlit run dashboard/app.py        # Step 9 (opens http://localhost:8501)
+python src/predict.py clip.wav        # Step 9: predict one clip from the command line
 ```
-Steps 1–7 work. Scripts for Steps 8–9 do not exist yet; the names above are the plan. Install PyTorch and torchaudio from the CUDA 12.8 index (see `requirements.txt`).
+Steps 1–8 work. Step 9 has the live prediction page so far. Install PyTorch and torchaudio from the CUDA 12.8 index (see `requirements.txt`).

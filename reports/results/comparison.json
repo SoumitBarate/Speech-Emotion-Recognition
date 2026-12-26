@@ -1,0 +1,539 @@
+{
+  "test_clips": 240,
+  "seeds": [
+    42,
+    1,
+    2
+  ],
+  "labels": [
+    "neutral",
+    "calm",
+    "happy",
+    "sad",
+    "angry",
+    "fearful",
+    "disgust",
+    "surprised"
+  ],
+  "run_scores": [
+    {
+      "model": "cnn",
+      "seed": 42,
+      "official": true,
+      "accuracy": 0.6083333333333333,
+      "macro_f1": 0.5705952264702612,
+      "macro_precision": 0.5964010906144908,
+      "macro_recall": 0.6015625
+    },
+    {
+      "model": "cnn",
+      "seed": 1,
+      "official": false,
+      "accuracy": 0.5208333333333334,
+      "macro_f1": 0.517133652310537,
+      "macro_precision": 0.5891876234441327,
+      "macro_recall": 0.53125
+    },
+    {
+      "model": "cnn",
+      "seed": 2,
+      "official": false,
+      "accuracy": 0.6166666666666667,
+      "macro_f1": 0.5950071457613512,
+      "macro_precision": 0.6188699891768341,
+      "macro_recall": 0.609375
+    },
+    {
+      "model": "wav2vec2",
+      "seed": 42,
+      "official": true,
+      "accuracy": 0.7333333333333333,
+      "macro_f1": 0.7170778152632757,
+      "macro_precision": 0.7515298121684955,
+      "macro_recall": 0.71875
+    },
+    {
+      "model": "wav2vec2",
+      "seed": 1,
+      "official": false,
+      "accuracy": 0.7708333333333334,
+      "macro_f1": 0.765710498473011,
+      "macro_precision": 0.7789598900616562,
+      "macro_recall": 0.78125
+    },
+    {
+      "model": "wav2vec2",
+      "seed": 2,
+      "official": false,
+      "accuracy": 0.7583333333333333,
+      "macro_f1": 0.746117315576516,
+      "macro_precision": 0.7632947455340902,
+      "macro_recall": 0.76953125
+    }
+  ],
+  "summary": [
+    {
+      "model": "cnn",
+      "runs": 3,
+      "accuracy_mean": 0.5819444444444445,
+      "accuracy_std": 0.0530875412600455,
+      "accuracy_min": 0.5208333333333334,
+      "accuracy_max": 0.6166666666666667,
+      "macro_f1_mean": 0.5609120081807165,
+      "macro_f1_std": 0.03982955916013547,
+      "macro_f1_min": 0.517133652310537,
+      "macro_f1_max": 0.5950071457613512,
+      "macro_precision_mean": 0.6014862344118191,
+      "macro_precision_std": 0.015480785653580166,
+      "macro_precision_min": 0.5891876234441327,
+      "macro_precision_max": 0.6188699891768341,
+      "macro_recall_mean": 0.5807291666666666,
+      "macro_recall_std": 0.04302789490067268,
+      "macro_recall_min": 0.53125,
+      "macro_recall_max": 0.609375
+    },
+    {
+      "model": "wav2vec2",
+      "runs": 3,
+      "accuracy_mean": 0.7541666666666668,
+      "accuracy_std": 0.019094065395649375,
+      "accuracy_min": 0.7333333333333333,
+      "accuracy_max": 0.7708333333333334,
+      "macro_f1_mean": 0.7429685431042676,
+      "macro_f1_std": 0.02446876672630045,
+      "macro_f1_min": 0.7170778152632757,
+      "macro_f1_max": 0.765710498473011,
+      "macro_precision_mean": 0.7645948159214141,
+      "macro_precision_std": 0.013761174752368148,
+      "macro_precision_min": 0.7515298121684955,
+      "macro_precision_max": 0.7789598900616562,
+      "macro_recall_mean": 0.7565104166666666,
+      "macro_recall_std": 0.033222267766075717,
+      "macro_recall_min": 0.71875,
+      "macro_recall_max": 0.78125
+    }
+  ],
+  "per_class_f1": [
+    {
+      "model": "cnn",
+      "emotion": "neutral",
+      "f1_mean": 0.3520895183902359,
+      "f1_std": 0.017403108262394613,
+      "f1_min": 0.3404255319148936,
+      "f1_max": 0.37209302325581395
+    },
+    {
+      "model": "cnn",
+      "emotion": "calm",
+      "f1_mean": 0.6503799351719008,
+      "f1_std": 0.04942716098485055,
+      "f1_min": 0.6111111111111112,
+      "f1_max": 0.7058823529411765
+    },
+    {
+      "model": "cnn",
+      "emotion": "happy",
+      "f1_mean": 0.34012345679012346,
+      "f1_std": 0.07944278970333428,
+      "f1_min": 0.25,
+      "f1_max": 0.4
+    },
+    {
+      "model": "cnn",
+      "emotion": "sad",
+      "f1_mean": 0.4031765620000914,
+      "f1_std": 0.08134746455953934,
+      "f1_min": 0.3137254901960784,
+      "f1_max": 0.4727272727272727
+    },
+    {
+      "model": "cnn",
+      "emotion": "angry",
+      "f1_mean": 0.680670282297316,
+      "f1_std": 0.14725528161802082,
+      "f1_min": 0.5106382978723404,
+      "f1_max": 0.7666666666666667
+    },
+    {
+      "model": "cnn",
+      "emotion": "fearful",
+      "f1_mean": 0.5266602809706258,
+      "f1_std": 0.03864896040272351,
+      "f1_min": 0.4827586206896552,
+      "f1_max": 0.5555555555555556
+    },
+    {
+      "model": "cnn",
+      "emotion": "disgust",
+      "f1_mean": 0.6983688433133203,
+      "f1_std": 0.21289898513638483,
+      "f1_min": 0.45454545454545453,
+      "f1_max": 0.847457627118644
+    },
+    {
+      "model": "cnn",
+      "emotion": "surprised",
+      "f1_mean": 0.835827186512118,
+      "f1_std": 0.05817107234443859,
+      "f1_min": 0.7692307692307693,
+      "f1_max": 0.8767123287671232
+    },
+    {
+      "model": "wav2vec2",
+      "emotion": "neutral",
+      "f1_mean": 0.6566008517228029,
+      "f1_std": 0.08061209307054756,
+      "f1_min": 0.5714285714285714,
+      "f1_max": 0.7317073170731707
+    },
+    {
+      "model": "wav2vec2",
+      "emotion": "calm",
+      "f1_mean": 0.8290598290598291,
+      "f1_std": 0.056046483113692286,
+      "f1_min": 0.7777777777777778,
+      "f1_max": 0.8888888888888888
+    },
+    {
+      "model": "wav2vec2",
+      "emotion": "happy",
+      "f1_mean": 0.6140089807852966,
+      "f1_std": 0.0927667608638003,
+      "f1_min": 0.53125,
+      "f1_max": 0.7142857142857143
+    },
+    {
+      "model": "wav2vec2",
+      "emotion": "sad",
+      "f1_mean": 0.6281055082350461,
+      "f1_std": 0.06978314209326944,
+      "f1_min": 0.5517241379310345,
+      "f1_max": 0.6885245901639344
+    },
+    {
+      "model": "wav2vec2",
+      "emotion": "angry",
+      "f1_mean": 0.8118874835855968,
+      "f1_std": 0.0822206908400996,
+      "f1_min": 0.7169811320754716,
+      "f1_max": 0.8615384615384616
+    },
+    {
+      "model": "wav2vec2",
+      "emotion": "fearful",
+      "f1_mean": 0.7479825834542817,
+      "f1_std": 0.025296862331627663,
+      "f1_min": 0.72,
+      "f1_max": 0.7692307692307693
+    },
+    {
+      "model": "wav2vec2",
+      "emotion": "disgust",
+      "f1_mean": 0.8255212089162381,
+      "f1_std": 0.011445830431962067,
+      "f1_min": 0.8181818181818182,
+      "f1_max": 0.8387096774193549
+    },
+    {
+      "model": "wav2vec2",
+      "emotion": "surprised",
+      "f1_mean": 0.8305818990750496,
+      "f1_std": 0.016238602924796442,
+      "f1_min": 0.8205128205128205,
+      "f1_max": 0.8493150684931506
+    }
+  ],
+  "groups": [
+    {
+      "model": "cnn",
+      "group": "gender",
+      "value": "female",
+      "clips": 120,
+      "macro_f1_mean": 0.6037327300883844,
+      "macro_f1_std": 0.045997234767083346
+    },
+    {
+      "model": "cnn",
+      "group": "gender",
+      "value": "male",
+      "clips": 120,
+      "macro_f1_mean": 0.5112649250067096,
+      "macro_f1_std": 0.02827309523657841
+    },
+    {
+      "model": "cnn",
+      "group": "actor",
+      "value": "21",
+      "clips": 60,
+      "macro_f1_mean": 0.5401815164029123,
+      "macro_f1_std": 0.06712531108217352
+    },
+    {
+      "model": "cnn",
+      "group": "actor",
+      "value": "22",
+      "clips": 60,
+      "macro_f1_mean": 0.5448127486214432,
+      "macro_f1_std": 0.050857471428426525
+    },
+    {
+      "model": "cnn",
+      "group": "actor",
+      "value": "23",
+      "clips": 60,
+      "macro_f1_mean": 0.47125589715733396,
+      "macro_f1_std": 0.03030058517654587
+    },
+    {
+      "model": "cnn",
+      "group": "actor",
+      "value": "24",
+      "clips": 60,
+      "macro_f1_mean": 0.6555272791525989,
+      "macro_f1_std": 0.052744460427812966
+    },
+    {
+      "model": "wav2vec2",
+      "group": "gender",
+      "value": "female",
+      "clips": 120,
+      "macro_f1_mean": 0.786499075472833,
+      "macro_f1_std": 0.0013076049240314548
+    },
+    {
+      "model": "wav2vec2",
+      "group": "gender",
+      "value": "male",
+      "clips": 120,
+      "macro_f1_mean": 0.6926125170890339,
+      "macro_f1_std": 0.05187727228150057
+    },
+    {
+      "model": "wav2vec2",
+      "group": "actor",
+      "value": "21",
+      "clips": 60,
+      "macro_f1_mean": 0.698767674319145,
+      "macro_f1_std": 0.08531129994019741
+    },
+    {
+      "model": "wav2vec2",
+      "group": "actor",
+      "value": "22",
+      "clips": 60,
+      "macro_f1_mean": 0.7675511436734347,
+      "macro_f1_std": 0.02860239038229459
+    },
+    {
+      "model": "wav2vec2",
+      "group": "actor",
+      "value": "23",
+      "clips": 60,
+      "macro_f1_mean": 0.6885533135790912,
+      "macro_f1_std": 0.03331876922196842
+    },
+    {
+      "model": "wav2vec2",
+      "group": "actor",
+      "value": "24",
+      "clips": 60,
+      "macro_f1_mean": 0.8017848583734807,
+      "macro_f1_std": 0.03485301447095689
+    }
+  ],
+  "agreement": [
+    {
+      "seed": 1,
+      "same_prediction": 0.5958333333333333,
+      "both_right": 118,
+      "only_cnn_right": 7,
+      "only_wav2vec2_right": 67,
+      "both_wrong": 48,
+      "mcnemar_p": 2.1198660113131956e-13
+    },
+    {
+      "seed": 2,
+      "same_prediction": 0.6833333333333333,
+      "both_right": 137,
+      "only_cnn_right": 11,
+      "only_wav2vec2_right": 45,
+      "both_wrong": 47,
+      "mcnemar_p": 5.37831811014966e-06
+    },
+    {
+      "seed": 42,
+      "same_prediction": 0.6708333333333333,
+      "both_right": 128,
+      "only_cnn_right": 18,
+      "only_wav2vec2_right": 48,
+      "both_wrong": 46,
+      "mcnemar_p": 0.00028711844966164033
+    }
+  ],
+  "pooled_confusion": {
+    "cnn": [
+      [
+        27,
+        11,
+        8,
+        2,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        18,
+        78,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        22,
+        8,
+        31,
+        4,
+        4,
+        11,
+        0,
+        16
+      ],
+      [
+        21,
+        37,
+        2,
+        32,
+        0,
+        0,
+        4,
+        0
+      ],
+      [
+        4,
+        0,
+        12,
+        0,
+        61,
+        7,
+        3,
+        9
+      ],
+      [
+        7,
+        4,
+        20,
+        19,
+        2,
+        42,
+        0,
+        2
+      ],
+      [
+        7,
+        5,
+        5,
+        5,
+        11,
+        2,
+        58,
+        3
+      ],
+      [
+        0,
+        0,
+        3,
+        0,
+        1,
+        2,
+        0,
+        90
+      ]
+    ],
+    "wav2vec2": [
+      [
+        38,
+        8,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        4,
+        92,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        17,
+        4,
+        54,
+        0,
+        0,
+        0,
+        0,
+        21
+      ],
+      [
+        7,
+        22,
+        1,
+        56,
+        0,
+        0,
+        10,
+        0
+      ],
+      [
+        0,
+        0,
+        10,
+        0,
+        74,
+        0,
+        1,
+        11
+      ],
+      [
+        0,
+        0,
+        10,
+        20,
+        1,
+        58,
+        4,
+        3
+      ],
+      [
+        0,
+        0,
+        1,
+        6,
+        10,
+        1,
+        78,
+        0
+      ],
+      [
+        0,
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        93
+      ]
+    ]
+  }
+}

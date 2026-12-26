@@ -21,9 +21,10 @@ pyarrow==26.0.1
 # Steps 6-8: Part 1 MFCC-CNN, Part 2 wav2vec2 fine-tuning, evaluation
 scikit-learn==1.9.1
 # PyTorch with CUDA 12.8 (works on Python 3.14). Install with:
-#   pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+#   pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128
 torch==2.11.0
-transformers
+# Step 7: wav2vec2-base comes from torchaudio.pipelines.WAV2VEC2_BASE (no transformers library).
+torchaudio==2.11.0
 
 # Step 9: dashboard
 streamlit

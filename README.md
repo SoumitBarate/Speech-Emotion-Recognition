@@ -11,7 +11,7 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 
 ## Progress
 
-**Last updated:** 2026-12-25. **Done:** Steps 1–6. **Next:** Step 7 (Part 2: wav2vec2).
+**Last updated:** 2026-12-26. **Done:** Steps 1–7. **Next:** Step 8 (evaluate and compare).
 
 | Step | Status | Code | Output |
 |---|---|---|---|
@@ -21,11 +21,11 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 | 4. Augment | ✅ Done | `src/augment.py` | `processed/augmented/`, `ser.db` → table `augmented_clips` |
 | 5. Extract MFCC features | ✅ Done | `src/features.py` | `features/train.parquet`, `val.parquet`, `test.parquet`, `scaler.json` |
 | 6. **Part 1:** MFCC-CNN | ✅ Done | `src/train.py --model cnn` | `models/cnn.pt`, `cnn_history.csv`, `cnn_results.json`, `ser.db` → table `predictions`, `reports/figures/06–07` |
-| 7. **Part 2:** wav2vec2 fine-tuning | ⏳ Next | | |
-| 8. Evaluate and compare | Not started | | |
+| 7. **Part 2:** wav2vec2 fine-tuning | ✅ Done | `src/train.py --model wav2vec2` | `models/wav2vec2.pt`, `wav2vec2_history.csv`, `wav2vec2_results.json`, `ser.db` → table `predictions`, `reports/figures/08–09` |
+| 8. Evaluate and compare | ⏳ Next | | |
 | 9. Dashboard | Not started | | |
 
-**Environment:** Local `.venv` with Python 3.14.3. Installed so far (pinned in `requirements.txt`): soundfile, PyYAML, numpy (2.5), pandas, librosa (1.0), noisereduce, matplotlib, seaborn, scikit-learn, pyarrow (26.0.1, Step 5), PyTorch 2.11.0 with CUDA 12.8 (Step 6; trains on the local RTX 4060 Laptop GPU). Transformers and Streamlit are **not installed yet**; add each when its step starts. All settings live in `config.yaml`.
+**Environment:** Local `.venv` with Python 3.14.3. Installed so far (pinned in `requirements.txt`): soundfile, PyYAML, numpy (2.5), pandas, librosa (1.0), noisereduce, matplotlib, seaborn, scikit-learn, pyarrow (26.0.1, Step 5), PyTorch 2.11.0 with CUDA 12.8 (Step 6; trains on the local RTX 4060 Laptop GPU), torchaudio 2.11.0 (Step 7; provides the pretrained wav2vec2-base, so the Hugging Face `transformers` library is not needed). Streamlit is **not installed yet**; add it when Step 9 starts. All settings live in `config.yaml`.
 
 **Working method:** One step at a time. Each step is reviewed before the next one starts.
 
@@ -107,6 +107,31 @@ neutral, calm, happy, sad, angry, fearful, disgust, surprised.
 - **The validation score is noisy.** It uses only 2 actors (120 clips), and validation F1 jumps between 0.39 and 0.73 from one epoch to the next. So the best epoch depends partly on luck, and the validation score (0.73) is much higher than the test score (0.57).
 - `predictions` table (joins to `clips` on clip_id): model, clip_id, split, label, pred, p_0–p_7 (probability per emotion). Step 8 reads it to compare the models.
 - Charts: `06_cnn_training.png` (loss, accuracy, F1 per epoch), `07_cnn_confusion.png` (test confusion matrix).
+- **Runs are not exactly repeatable on the GPU.** A second run with the same seed (done on 2026-12-26 to check the Step 7 code changes, saved outside the project) gave test accuracy 0.675 and macro F1 0.648 (best epoch 39). The difference starts in epoch 1 (cuDNN maths is not deterministic) and grows because the validation score is noisy. So one CNN run is only a rough estimate; the official result above is the first run.
+
+### Step 7 results
+- Model: pretrained **wav2vec2-base** from torchaudio (`torchaudio.pipelines.WAV2VEC2_BASE`, trained on 960 h of LibriSpeech, no labels). No `transformers` library is used. Weights (360 MB) download once into the torch cache.
+- Input: the raw 3 s clean clips (48,000 samples at 16 kHz), read from `processed/clean/` via the `splits` and `clean_clips` tables. No MFCC features. Training uses the **1,080 clean clips only** (`use_augmented: false` in `config.yaml`); val and test are the same 120 / 240 clips as the CNN.
+- Head: average the last Transformer layer over time (149 frames) → dropout 0.3 → dense 256 → ReLU → dropout 0.3 → 8 outputs. The CNN front end of wav2vec2 stays frozen; the 12 Transformer layers and the head are trained (90.4M of 94.6M parameters).
+- Training (settings in `config.yaml`, `wav2vec2:`): AdamW (encoder lr 3e-5, head lr 1e-3, weight decay 0.01), batch 8, linear warm-up over the first 10 % of steps then linear decay, gradient clipping 1.0, bf16 mixed precision, cross-entropy. Early stopping on validation macro F1 (patience 6). Seed 42.
+- Run on the local RTX 4060 (Colab not needed; peak memory about 2 GB at batch 8): 14 epochs in 3.1 minutes. Best epoch 8 (validation macro F1 0.753). Training accuracy reached 0.99, so the model overfits strongly after epoch 8.
+- **Test (actors 21-24, 240 clips, run once): accuracy 0.733, macro F1 0.717.** This is 0.146 macro F1 above the official CNN run (0.571) and 0.069 above the CNN re-run (0.648).
+
+| Emotion | Precision | Recall | F1 |
+|---|---|---|---|
+| neutral | 0.667 | 0.500 | 0.571 |
+| calm | 0.696 | 1.000 | 0.821 |
+| happy | 0.531 | 0.531 | 0.531 |
+| sad | 0.724 | 0.656 | 0.689 |
+| angry | 0.905 | 0.594 | 0.717 |
+| fearful | 1.000 | 0.625 | 0.769 |
+| disgust | 0.794 | 0.844 | 0.818 |
+| surprised | 0.696 | 1.000 | 0.821 |
+
+- Better than the CNN on 7 of 8 emotions (not on disgust). The biggest gains are sad (0.31 → 0.69), happy (0.25 → 0.53) and neutral (0.37 → 0.57).
+- Remaining mix-ups: happy → surprised (9 of 32), angry → happy (8), neutral → calm (6), sad → calm (6) and sad → disgust (5). Calm and surprised get every clip right (recall 1.0) but also attract other emotions.
+- The validation score is still noisy (2 actors): validation F1 moved between 0.55 and 0.75 after epoch 3.
+- Charts: `08_wav2vec2_training.png`, `09_wav2vec2_confusion.png`. Test predictions are in the `predictions` table with `model = 'wav2vec2'`.
 
 ---
 
@@ -170,7 +195,7 @@ Scale the features using training-set statistics only. Save them in **Parquet** 
 4. **Check the accuracy** (and macro F1) on the test actors 21–24. This is the Part 1 result.
 
 ### Step 7: Part 2: wav2vec2 fine-tuning (advanced SER)
-`facebook/wav2vec2-base` reads the raw 16 kHz audio (no hand-crafted features). A small classification head on top predicts the **8 emotion classes**. Fine-tune it on Google Colab (free GPU). Save the checkpoint and the predicted probabilities.
+wav2vec2-base (the same pretrained Facebook model, loaded through torchaudio) reads the raw 16 kHz audio (no hand-crafted features). A small classification head on top predicts the **8 emotion classes**. Fine-tune it on the local GPU (Google Colab is the fallback). Save the checkpoint and the predicted probabilities.
 
 ### Step 8: Evaluate and compare
 - Test both models once on actors 21–24.
@@ -189,7 +214,7 @@ A **Streamlit** web app with these pages: dataset explorer, feature viewer, mode
 | Model | Accuracy | Macro F1 | TESS Accuracy |
 |---|---|---|---|
 | Part 1: MFCC-CNN | 0.608 | 0.571 | |
-| Part 2: wav2vec2 (fine-tuned) | | | |
+| Part 2: wav2vec2 (fine-tuned) | 0.733 | 0.717 | |
 
 ---
 
@@ -225,10 +250,10 @@ If time runs short, drop the TESS test first.
 | Configuration | PyYAML (`config.yaml`) |
 | Storage | Parquet (PyArrow), SQLite |
 | Machine learning | PyTorch (CNN, fine-tuning), scikit-learn (scaling, metrics) |
-| Pretrained model | Hugging Face Transformers (wav2vec2) |
+| Pretrained model | torchaudio (wav2vec2-base, `torchaudio.pipelines.WAV2VEC2_BASE`) |
 | Charts | matplotlib, seaborn, plotly |
 | Dashboard | Streamlit |
-| GPU | Google Colab (free T4) |
+| GPU | Local RTX 4060 Laptop GPU (Google Colab free T4 as fallback) |
 
 ---
 
@@ -265,8 +290,8 @@ python src/split.py                   # Step 3
 python src/augment.py                 # Step 4
 python src/features.py                # Step 5 (MFCC)
 python src/train.py --model cnn       # Step 6 (Part 1)
-python src/train.py --model wav2vec2  # Step 7 (Part 2, use Colab)
+python src/train.py --model wav2vec2  # Step 7 (Part 2, about 3 min on the RTX 4060)
 python src/evaluate.py                # Step 8
 streamlit run dashboard/app.py        # Step 9
 ```
-`train.py --model cnn` works. Scripts for Steps 7–9 do not exist yet; the names above are the plan.
+Steps 1–7 work. Scripts for Steps 8–9 do not exist yet; the names above are the plan. Install PyTorch and torchaudio from the CUDA 12.8 index (see `requirements.txt`).

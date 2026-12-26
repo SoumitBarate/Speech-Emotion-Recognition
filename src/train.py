@@ -1,25 +1,33 @@
-"""Step 6: train the Part 1 MFCC-CNN (Step 7, wav2vec2, will be added here later).
+"""Steps 6 and 7: train the Part 1 MFCC-CNN or fine-tune the Part 2 wav2vec2 model.
 
-Input: the Step 5 Parquet files. Each clip is a 301 x 120 matrix (frames x values),
-where the 120 values are 40 MFCC, then 40 delta, then 40 delta-delta. The CNN reads
-them as an image with 3 channels (MFCC, delta, delta-delta), each 40 coefficients
-high and 301 frames wide.
+Both models train on actors 01-18, pick the best epoch by macro F1 on the validation
+actors 19-20 (early stopping), then test once on actors 21-24.
 
-Model: 4 conv blocks (conv 3x3 -> batch norm -> ReLU -> max pool 2x2 -> dropout),
-global average pooling, a dense layer with dropout, and 8 outputs (softmax).
+Step 6, --model cnn
+  Input: the Step 5 Parquet files. Each clip is a 301 x 120 matrix (frames x values),
+  where the 120 values are 40 MFCC, then 40 delta, then 40 delta-delta. The CNN reads
+  them as an image with 3 channels (MFCC, delta, delta-delta), each 40 coefficients
+  high and 301 frames wide. Training uses the clean + augmented clips.
+  Model: 4 conv blocks (conv 3x3 -> batch norm -> ReLU -> max pool 2x2 -> dropout),
+  global average pooling, a dense layer with dropout, and 8 outputs (softmax).
 
-Training: train on actors 01-18 (clean + augmented), pick the best epoch by macro F1
-on the validation actors 19-20 (early stopping), then test once on actors 21-24.
+Step 7, --model wav2vec2
+  Input: the raw 3 s clean clips at 16 kHz (Step 2), listed in ser.db (tables splits and
+  clean_clips). Augmented training clips are added only if wav2vec2.use_augmented is true.
+  Model: pretrained wav2vec2-base from torchaudio (torchaudio.pipelines.WAV2VEC2_BASE,
+  no transformers library). Its CNN front end stays frozen; the 12 Transformer layers are
+  fine-tuned. Head: mean over time -> dense -> ReLU -> dropout -> 8 outputs.
 
-Outputs:
-  - models/cnn.pt: best checkpoint (weights + config)
-  - models/cnn_history.csv: loss / accuracy / macro F1 per epoch
-  - models/cnn_results.json: test accuracy, macro F1, per-class scores, confusion matrix
+Outputs (<m> = cnn or wav2vec2):
+  - models/<m>.pt: best checkpoint (weights + config)
+  - models/<m>_history.csv: loss / accuracy / macro F1 per epoch
+  - models/<m>_results.json: test accuracy, macro F1, per-class scores, confusion matrix
   - ser.db -> table predictions: one row per test clip (model, label, pred, 8 probabilities)
-  - reports/figures/06_cnn_training.png, 07_cnn_confusion.png
+  - reports/figures/06_cnn_training.png, 07_cnn_confusion.png (CNN)
+  - reports/figures/08_wav2vec2_training.png, 09_wav2vec2_confusion.png (wav2vec2)
 
 Usage:
-    python src/train.py --model cnn [--config config.yaml]
+    python src/train.py --model cnn|wav2vec2 [--config config.yaml]
 """
 
 from __future__ import annotations
@@ -39,7 +47,9 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 import seaborn as sns
+import soundfile as sf
 import torch
+import torchaudio
 import yaml
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
 from torch import nn
@@ -98,7 +108,7 @@ def predict(model: nn.Module, X: torch.Tensor, batch_size: int) -> torch.Tensor:
     return torch.cat([model(X[i:i + batch_size]) for i in range(0, len(X), batch_size)])
 
 
-def save_training_plot(hist: pd.DataFrame, best_epoch: int, path: Path) -> None:
+def save_training_plot(hist: pd.DataFrame, best_epoch: int, title: str, path: Path) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
     axes[0].plot(hist["epoch"], hist["train_loss"], label="train")
     axes[0].plot(hist["epoch"], hist["val_loss"], label="validation")
@@ -111,7 +121,7 @@ def save_training_plot(hist: pd.DataFrame, best_epoch: int, path: Path) -> None:
         ax.axvline(best_epoch, color="grey", linestyle="--", linewidth=1)
         ax.legend()
         ax.grid(alpha=0.3)
-    fig.suptitle(f"MFCC-CNN training (best epoch {best_epoch}, dashed line)")
+    fig.suptitle(f"{title} training (best epoch {best_epoch}, dashed line)")
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
@@ -143,6 +153,70 @@ def save_predictions(db_path: Path, model_name: str, meta: pd.DataFrame,
     conn.close()
 
 
+def check_actor_split(metas: dict[str, pd.DataFrame]) -> None:
+    actors = {s: set(metas[s]["actor"]) for s in SPLITS}
+    if actors["train"] & actors["val"] or actors["train"] & actors["test"] or actors["val"] & actors["test"]:
+        raise ValueError("an actor appears in more than one split")
+
+
+def epoch_row(epoch: int, lr: float, train_loss: float, train_acc: float,
+              va_logits: torch.Tensor, y_va: torch.Tensor, loss_fn: nn.Module) -> dict:
+    va_pred = va_logits.argmax(1).cpu().numpy()
+    va_true = y_va.cpu().numpy()
+    return {"epoch": epoch, "lr": lr, "train_loss": train_loss, "train_acc": train_acc,
+            "val_loss": loss_fn(va_logits, y_va).item(), "val_acc": accuracy_score(va_true, va_pred),
+            "val_f1": f1_score(va_true, va_pred, average="macro")}
+
+
+def print_epoch(row: dict, is_best: bool) -> None:
+    print(f"  epoch {row['epoch']:>3}  train loss {row['train_loss']:.3f} acc {row['train_acc']:.3f}  |  "
+          f"val loss {row['val_loss']:.3f} acc {row['val_acc']:.3f} F1 {row['val_f1']:.3f}  "
+          f"lr {row['lr']:.0e}{'  *best' if is_best else ''}")
+
+
+def test_and_save(cfg: dict, key: str, title: str, figs: tuple[str, str], probs: np.ndarray,
+                  meta_te: pd.DataFrame, hist: pd.DataFrame, best_epoch: int, best_f1: float,
+                  n_params: int, minutes: float, device: torch.device, extra: dict) -> None:
+    """Score the test predictions once and save history, results, predictions and charts."""
+    paths = cfg["paths"]
+    models_dir = PROJECT_ROOT / paths["models_dir"]
+    fig_dir = PROJECT_ROOT / paths["figures_dir"]
+    names = [cfg["labels"]["emotions"][k] for k in sorted(cfg["labels"]["emotions"])]
+    y_te = meta_te["label"].to_numpy(np.int64)
+
+    hist.to_csv(models_dir / f"{key}_history.csv", index=False)
+    save_training_plot(hist, best_epoch, title, fig_dir / figs[0])
+
+    pred = probs.argmax(1)
+    acc = accuracy_score(y_te, pred)
+    f1 = f1_score(y_te, pred, average="macro")
+    cm = confusion_matrix(y_te, pred, labels=range(len(names)))
+    report = classification_report(y_te, pred, labels=range(len(names)), target_names=names,
+                                   output_dict=True, zero_division=0)
+    save_confusion_plot(cm, names, f"{title} on test actors 21-24 (acc {acc:.3f}, macro F1 {f1:.3f})",
+                        fig_dir / figs[1])
+    save_predictions(PROJECT_ROOT / paths["database"], key, meta_te, pred, probs)
+
+    with open(models_dir / f"{key}_results.json", "w", encoding="utf-8") as f:
+        json.dump({"model": key, "parameters": n_params, **extra, "epochs_run": len(hist),
+                   "best_epoch": best_epoch, "val_macro_f1": round(best_f1, 4),
+                   "test_accuracy": round(acc, 4), "test_macro_f1": round(f1, 4),
+                   "train_minutes": round(minutes, 1), "device": str(device),
+                   "per_class": {n: {k: round(report[n][k], 4) for k in ("precision", "recall", "f1-score")}
+                                 for n in names},
+                   "confusion_matrix": cm.tolist(), "labels": names}, f, indent=2)
+
+    print(f"\nTraining: {len(hist)} epochs in {minutes:.1f} min; best epoch {best_epoch} "
+          f"(validation macro F1 {best_f1:.3f})")
+    print(f"TEST (actors 21-24, {len(y_te)} clips): accuracy {acc:.3f}, macro F1 {f1:.3f}")
+    print(f"  {'emotion':<10} precision  recall  F1")
+    for n in names:
+        r = report[n]
+        print(f"  {n:<10} {r['precision']:>9.3f} {r['recall']:>7.3f} {r['f1-score']:>5.3f}")
+    print(f"Saved: {paths['models_dir']}/{key}.pt, {key}_history.csv, {key}_results.json; "
+          f"ser.db -> predictions; figures {figs[0][:2]}, {figs[1][:2]}")
+
+
 def train_cnn(cfg: dict) -> int:
     cc, n_mfcc = cfg["cnn"], cfg["features"]["n_mfcc"]
     paths = cfg["paths"]
@@ -165,14 +239,11 @@ def train_cnn(cfg: dict) -> int:
     for s in SPLITS:
         X, y, meta = data[s]
         print(f"  {s:<5} {len(y):>5} clips, input {X.shape[1:]}, actors {sorted(int(a) for a in meta['actor'].unique())}")
-    actors = {s: set(data[s][2]["actor"]) for s in SPLITS}
-    if actors["train"] & actors["val"] or actors["train"] & actors["test"] or actors["val"] & actors["test"]:
-        raise ValueError("an actor appears in more than one split")
+    check_actor_split({s: data[s][2] for s in SPLITS})
 
     X_tr, y_tr = (torch.from_numpy(a).to(device) for a in data["train"][:2])
     X_va, y_va = (torch.from_numpy(a).to(device) for a in data["val"][:2])
     X_te = torch.from_numpy(data["test"][0]).to(device)
-    y_te = data["test"][1]
 
     model = MfccCnn(len(names), cc["channels"], cc["conv_dropout"],
                     cc["hidden_units"], cc["dense_dropout"]).to(device)
@@ -201,32 +272,20 @@ def train_cnn(cfg: dict) -> int:
             correct += (logits.argmax(1) == y_tr[idx]).sum().item()
 
         va_logits = predict(model, X_va, bs)
-        va_loss = loss_fn(va_logits, y_va).item()
-        va_pred = va_logits.argmax(1).cpu().numpy()
-        va_true = y_va.cpu().numpy()
-        row = {"epoch": epoch, "lr": opt.param_groups[0]["lr"],
-               "train_loss": total_loss / len(y_tr), "train_acc": correct / len(y_tr),
-               "val_loss": va_loss, "val_acc": accuracy_score(va_true, va_pred),
-               "val_f1": f1_score(va_true, va_pred, average="macro")}
+        row = epoch_row(epoch, opt.param_groups[0]["lr"], total_loss / len(y_tr), correct / len(y_tr),
+                        va_logits, y_va, loss_fn)
         history.append(row)
-        sched.step(va_loss)
+        sched.step(row["val_loss"])
 
-        marker = ""
-        if row["val_f1"] > best_f1:
+        is_best = row["val_f1"] > best_f1
+        if is_best:
             best_f1, best_epoch = row["val_f1"], epoch
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
-            marker = "  *best"
-        print(f"  epoch {epoch:>3}  train loss {row['train_loss']:.3f} acc {row['train_acc']:.3f}  |  "
-              f"val loss {va_loss:.3f} acc {row['val_acc']:.3f} F1 {row['val_f1']:.3f}  "
-              f"lr {row['lr']:.0e}{marker}")
+        print_epoch(row, is_best)
         if epoch - best_epoch >= cc["patience"]:
             print(f"Early stop: no validation F1 gain for {cc['patience']} epochs.")
             break
     minutes = (time.time() - start) / 60
-
-    hist = pd.DataFrame(history)
-    hist.to_csv(models_dir / "cnn_history.csv", index=False)
-    save_training_plot(hist, best_epoch, fig_dir / "06_cnn_training.png")
 
     # Test once, with the best checkpoint.
     model.load_state_dict(best_state)
@@ -234,34 +293,167 @@ def train_cnn(cfg: dict) -> int:
                 "labels": names, "best_epoch": best_epoch, "val_f1": best_f1},
                models_dir / "cnn.pt")
     probs = torch.softmax(predict(model, X_te, bs), dim=1).cpu().numpy()
-    pred = probs.argmax(1)
-    acc = accuracy_score(y_te, pred)
-    f1 = f1_score(y_te, pred, average="macro")
-    cm = confusion_matrix(y_te, pred, labels=range(len(names)))
-    report = classification_report(y_te, pred, labels=range(len(names)), target_names=names,
-                                   output_dict=True, zero_division=0)
-    save_confusion_plot(cm, names, f"MFCC-CNN on test actors 21-24 (acc {acc:.3f}, macro F1 {f1:.3f})",
-                        fig_dir / "07_cnn_confusion.png")
-    save_predictions(PROJECT_ROOT / paths["database"], "cnn", data["test"][2], pred, probs)
+    test_and_save(cfg, "cnn", "MFCC-CNN", ("06_cnn_training.png", "07_cnn_confusion.png"), probs,
+                  data["test"][2], pd.DataFrame(history), best_epoch, best_f1, n_params, minutes,
+                  device, {})
+    return 0
 
-    with open(models_dir / "cnn_results.json", "w", encoding="utf-8") as f:
-        json.dump({"model": "cnn", "parameters": n_params, "epochs_run": len(hist),
-                   "best_epoch": best_epoch, "val_macro_f1": round(best_f1, 4),
-                   "test_accuracy": round(acc, 4), "test_macro_f1": round(f1, 4),
-                   "train_minutes": round(minutes, 1), "device": str(device),
-                   "per_class": {n: {k: round(report[n][k], 4) for k in ("precision", "recall", "f1-score")}
-                                 for n in names},
-                   "confusion_matrix": cm.tolist(), "labels": names}, f, indent=2)
 
-    print(f"\nTraining: {len(hist)} epochs in {minutes:.1f} min; best epoch {best_epoch} "
-          f"(validation macro F1 {best_f1:.3f})")
-    print(f"TEST (actors 21-24, {len(y_te)} clips): accuracy {acc:.3f}, macro F1 {f1:.3f}")
-    print(f"  {'emotion':<10} precision  recall  F1")
-    for n in names:
-        r = report[n]
-        print(f"  {n:<10} {r['precision']:>9.3f} {r['recall']:>7.3f} {r['f1-score']:>5.3f}")
-    print(f"Saved: {paths['models_dir']}/cnn.pt, cnn_history.csv, cnn_results.json; "
-          f"ser.db -> predictions; figures 06, 07")
+# ---------------------------------------------------------------- Step 7: wav2vec2
+
+def load_audio_split(cfg: dict, split: str, use_augmented: bool) -> tuple[np.ndarray, pd.DataFrame]:
+    """Return the raw clips of one split as (clips, samples) float32, plus their metadata."""
+    with sqlite3.connect(PROJECT_ROOT / cfg["paths"]["database"]) as conn:
+        meta = pd.read_sql_query(
+            """SELECT c.clip_id, c.actor, c.gender, c.emotion, c.emotion_code - 1 AS label,
+                      s.split, 'none' AS aug_type, cc.clean_path AS path
+               FROM clips c JOIN splits s USING (clip_id) JOIN clean_clips cc USING (clip_id)
+               WHERE s.split = ? ORDER BY c.clip_id""", conn, params=(split,))
+        if use_augmented and split == "train":
+            aug = pd.read_sql_query(
+                """SELECT c.clip_id, c.actor, c.gender, c.emotion, c.emotion_code - 1 AS label,
+                          s.split, a.aug_type, a.aug_path AS path
+                   FROM augmented_clips a JOIN clips c USING (clip_id) JOIN splits s USING (clip_id)
+                   WHERE s.split = 'train' ORDER BY a.aug_id""", conn)
+            meta = pd.concat([meta, aug], ignore_index=True)
+    conn.close()
+    if meta.empty:
+        raise ValueError(f"no clips for split {split!r}: run Steps 2-3 first")
+
+    sr = cfg["preprocess"]["sample_rate"]
+    n = int(round(cfg["preprocess"]["clip_seconds"] * sr))
+    X = np.empty((len(meta), n), dtype=np.float32)
+    for i, p in enumerate(meta["path"]):
+        x, file_sr = sf.read(PROJECT_ROOT / p, dtype="float32")
+        if file_sr != sr or x.shape != (n,):
+            raise ValueError(f"{p}: expected {n} mono samples at {sr} Hz, got {x.shape} at {file_sr} Hz")
+        X[i] = x
+    return X, meta
+
+
+class Wav2Vec2Classifier(nn.Module):
+    def __init__(self, n_classes: int, hidden_units: int, dropout: float, freeze_feature_encoder: bool):
+        super().__init__()
+        bundle = torchaudio.pipelines.WAV2VEC2_BASE
+        self.sample_rate = bundle.sample_rate
+        self.encoder = bundle.get_model()   # downloads the pretrained weights once (360 MB)
+        if freeze_feature_encoder:
+            for p in self.encoder.feature_extractor.parameters():
+                p.requires_grad = False
+        dim = self.encoder.encoder.transformer.layers[0].attention.embed_dim  # 768
+        self.head = nn.Sequential(nn.Dropout(dropout), nn.Linear(dim, hidden_units), nn.ReLU(inplace=True),
+                                  nn.Dropout(dropout), nn.Linear(hidden_units, n_classes))
+
+    def forward(self, wave: torch.Tensor) -> torch.Tensor:
+        hidden, _ = self.encoder(wave)        # (batch, frames, 768); 149 frames for 3 s
+        return self.head(hidden.mean(dim=1))  # average over time, then classify
+
+
+@torch.no_grad()
+def predict_wave(model: nn.Module, X: torch.Tensor, batch_size: int, device: torch.device,
+                 bf16: bool) -> torch.Tensor:
+    """Return float32 logits on the CPU for every clip in X (CPU tensor)."""
+    model.eval()
+    out = []
+    for i in range(0, len(X), batch_size):
+        with torch.autocast(device.type, dtype=torch.bfloat16, enabled=bf16):
+            out.append(model(X[i:i + batch_size].to(device)).float().cpu())
+    return torch.cat(out)
+
+
+def train_wav2vec2(cfg: dict) -> int:
+    wc = cfg["wav2vec2"]
+    models_dir = PROJECT_ROOT / cfg["paths"]["models_dir"]
+    models_dir.mkdir(parents=True, exist_ok=True)
+    (PROJECT_ROOT / cfg["paths"]["figures_dir"]).mkdir(parents=True, exist_ok=True)
+    names = [cfg["labels"]["emotions"][k] for k in sorted(cfg["labels"]["emotions"])]
+
+    set_seed(cfg["seed"])
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"Device: {device}" + (f" ({torch.cuda.get_device_name(0)})" if device.type == "cuda" else ""))
+    bf16 = bool(wc["bf16"]) and device.type == "cuda" and torch.cuda.is_bf16_supported()
+
+    data = {s: load_audio_split(cfg, s, wc["use_augmented"]) for s in SPLITS}
+    for s in SPLITS:
+        X, meta = data[s]
+        print(f"  {s:<5} {len(meta):>5} clips ({', '.join(f'{k} {v}' for k, v in meta['aug_type'].value_counts().items())}), "
+              f"{X.shape[1]} samples each, actors {sorted(int(a) for a in meta['actor'].unique())}")
+    check_actor_split({s: data[s][1] for s in SPLITS})
+
+    X_tr = torch.from_numpy(data["train"][0])
+    y_tr = torch.from_numpy(data["train"][1]["label"].to_numpy(np.int64).copy())
+    X_va = torch.from_numpy(data["val"][0])
+    y_va = torch.from_numpy(data["val"][1]["label"].to_numpy(np.int64).copy())
+    X_te = torch.from_numpy(data["test"][0])
+
+    model = Wav2Vec2Classifier(len(names), wc["hidden_units"], wc["head_dropout"],
+                               wc["freeze_feature_encoder"]).to(device)
+    if model.sample_rate != cfg["preprocess"]["sample_rate"]:
+        raise ValueError(f"wav2vec2 expects {model.sample_rate} Hz audio")
+    n_params = sum(p.numel() for p in model.parameters())
+    n_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f"Model: {n_params:,} parameters ({n_train:,} trained)" + (", bf16" if bf16 else ""))
+
+    loss_fn = nn.CrossEntropyLoss()
+    enc_params = [p for p in model.encoder.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW([{"params": enc_params, "lr": wc["encoder_lr"]},
+                             {"params": model.head.parameters(), "lr": wc["head_lr"]}],
+                            weight_decay=wc["weight_decay"])
+    bs = wc["batch_size"]
+    steps_per_epoch = (len(y_tr) + bs - 1) // bs
+    total_steps = steps_per_epoch * wc["max_epochs"]
+    warmup = max(1, int(wc["warmup_fraction"] * total_steps))
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda step: (step + 1) / warmup if step < warmup
+        else max(0.0, (total_steps - step) / (total_steps - warmup)))
+    gen = torch.Generator(device="cpu").manual_seed(cfg["seed"])
+
+    history, best_f1, best_epoch, best_state = [], -1.0, 0, None
+    start = time.time()
+    for epoch in range(1, wc["max_epochs"] + 1):
+        model.train()
+        order = torch.randperm(len(y_tr), generator=gen)
+        total_loss, correct = 0.0, 0
+        for i in range(0, len(order), bs):
+            idx = order[i:i + bs]
+            xb, yb = X_tr[idx].to(device, non_blocking=True), y_tr[idx].to(device)
+            with torch.autocast(device.type, dtype=torch.bfloat16, enabled=bf16):
+                logits = model(xb)
+            loss = loss_fn(logits.float(), yb)
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            nn.utils.clip_grad_norm_(model.parameters(), wc["grad_clip"])
+            opt.step()
+            sched.step()
+            total_loss += loss.item() * len(idx)
+            correct += (logits.argmax(1) == yb).sum().item()
+
+        va_logits = predict_wave(model, X_va, bs, device, bf16)
+        row = epoch_row(epoch, opt.param_groups[0]["lr"], total_loss / len(y_tr), correct / len(y_tr),
+                        va_logits, y_va, loss_fn)
+        row["minutes"] = round((time.time() - start) / 60, 2)
+        history.append(row)
+
+        is_best = row["val_f1"] > best_f1
+        if is_best:
+            best_f1, best_epoch = row["val_f1"], epoch
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+        print_epoch(row, is_best)
+        if epoch - best_epoch >= wc["patience"]:
+            print(f"Early stop: no validation F1 gain for {wc['patience']} epochs.")
+            break
+    minutes = (time.time() - start) / 60
+
+    # Test once, with the best checkpoint.
+    model.load_state_dict(best_state)
+    torch.save({"model": "wav2vec2", "base": "torchaudio.pipelines.WAV2VEC2_BASE", "state_dict": best_state,
+                "config": wc, "sample_rate": model.sample_rate, "labels": names,
+                "best_epoch": best_epoch, "val_f1": best_f1}, models_dir / "wav2vec2.pt")
+    probs = torch.softmax(predict_wave(model, X_te, bs, device, bf16), dim=1).numpy()
+    test_and_save(cfg, "wav2vec2", "wav2vec2", ("08_wav2vec2_training.png", "09_wav2vec2_confusion.png"),
+                  probs, data["test"][1], pd.DataFrame(history), best_epoch, best_f1, n_params, minutes,
+                  device, {"trained_parameters": n_train, "train_clips": len(y_tr),
+                           "use_augmented": bool(wc["use_augmented"]), "bf16": bf16})
     return 0
 
 
@@ -271,10 +463,7 @@ def main() -> int:
     parser.add_argument("--config", default=PROJECT_ROOT / "config.yaml", type=Path)
     args = parser.parse_args()
     cfg = load_config(args.config)
-    if args.model == "wav2vec2":
-        print("wav2vec2 fine-tuning is Step 7 and is not written yet.", file=sys.stderr)
-        return 1
-    return train_cnn(cfg)
+    return train_wav2vec2(cfg) if args.model == "wav2vec2" else train_cnn(cfg)
 
 
 if __name__ == "__main__":

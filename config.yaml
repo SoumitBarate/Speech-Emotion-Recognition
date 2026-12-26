@@ -61,6 +61,22 @@ cnn:
   patience: 15                # stop if validation macro F1 has not improved for this many epochs
   lr_patience: 5              # halve the learning rate if validation loss has not improved for this many epochs
 
+# Step 7: Part 2 wav2vec2-base fine-tuning (torchaudio.pipelines.WAV2VEC2_BASE). Input: raw 3 s clips at 16 kHz
+wav2vec2:
+  use_augmented: false        # false = 1,080 clean training clips only; true = add the 3,240 augmented clips
+  freeze_feature_encoder: true # keep the pretrained CNN front end fixed; fine-tune the 12 Transformer layers
+  hidden_units: 256           # head: mean over time -> dense 256 -> ReLU -> dropout -> 8 outputs
+  head_dropout: 0.3
+  batch_size: 8
+  encoder_lr: 0.00003         # AdamW learning rate for the pretrained Transformer layers
+  head_lr: 0.001              # AdamW learning rate for the new head
+  weight_decay: 0.01
+  warmup_fraction: 0.1        # learning rate rises linearly over the first 10 % of steps, then falls linearly to 0
+  max_epochs: 20
+  patience: 6                 # stop if validation macro F1 has not improved for this many epochs
+  grad_clip: 1.0
+  bf16: true                  # mixed precision on the GPU (faster, less memory)
+
 # RAVDESS file name codes: MM-VV-EE-II-SS-RR-AA.wav
 labels:
   emotions:

@@ -26,8 +26,11 @@ Outputs (<m> = cnn or wav2vec2):
   - reports/figures/06_cnn_training.png, 07_cnn_confusion.png (CNN)
   - reports/figures/08_wav2vec2_training.png, 09_wav2vec2_confusion.png (wav2vec2)
 
+Extra runs for Step 8: --seed N trains again with another seed and saves models/<m>_seedN_*.{csv,json}
+and predictions as model '<m>_seedN' (no checkpoint, no charts), so the official run is kept.
+
 Usage:
-    python src/train.py --model cnn|wav2vec2 [--config config.yaml]
+    python src/train.py --model cnn|wav2vec2 [--seed N] [--config config.yaml]
 """
 
 from __future__ import annotations
@@ -174,10 +177,15 @@ def print_epoch(row: dict, is_best: bool) -> None:
           f"lr {row['lr']:.0e}{'  *best' if is_best else ''}")
 
 
-def test_and_save(cfg: dict, key: str, title: str, figs: tuple[str, str], probs: np.ndarray,
+def run_key(cfg: dict, model: str) -> str:
+    """Name used for files and the predictions table: 'cnn' for the official run, 'cnn_seed1' etc. otherwise."""
+    return model + cfg.get("run_tag", "")
+
+
+def test_and_save(cfg: dict, key: str, title: str, figs: tuple[str, str] | None, probs: np.ndarray,
                   meta_te: pd.DataFrame, hist: pd.DataFrame, best_epoch: int, best_f1: float,
                   n_params: int, minutes: float, device: torch.device, extra: dict) -> None:
-    """Score the test predictions once and save history, results, predictions and charts."""
+    """Score the test predictions once and save history, results, predictions and charts (figs=None: no charts)."""
     paths = cfg["paths"]
     models_dir = PROJECT_ROOT / paths["models_dir"]
     fig_dir = PROJECT_ROOT / paths["figures_dir"]
@@ -185,7 +193,8 @@ def test_and_save(cfg: dict, key: str, title: str, figs: tuple[str, str], probs:
     y_te = meta_te["label"].to_numpy(np.int64)
 
     hist.to_csv(models_dir / f"{key}_history.csv", index=False)
-    save_training_plot(hist, best_epoch, title, fig_dir / figs[0])
+    if figs:
+        save_training_plot(hist, best_epoch, title, fig_dir / figs[0])
 
     pred = probs.argmax(1)
     acc = accuracy_score(y_te, pred)
@@ -193,12 +202,13 @@ def test_and_save(cfg: dict, key: str, title: str, figs: tuple[str, str], probs:
     cm = confusion_matrix(y_te, pred, labels=range(len(names)))
     report = classification_report(y_te, pred, labels=range(len(names)), target_names=names,
                                    output_dict=True, zero_division=0)
-    save_confusion_plot(cm, names, f"{title} on test actors 21-24 (acc {acc:.3f}, macro F1 {f1:.3f})",
-                        fig_dir / figs[1])
+    if figs:
+        save_confusion_plot(cm, names, f"{title} on test actors 21-24 (acc {acc:.3f}, macro F1 {f1:.3f})",
+                            fig_dir / figs[1])
     save_predictions(PROJECT_ROOT / paths["database"], key, meta_te, pred, probs)
 
     with open(models_dir / f"{key}_results.json", "w", encoding="utf-8") as f:
-        json.dump({"model": key, "parameters": n_params, **extra, "epochs_run": len(hist),
+        json.dump({"model": key, "seed": cfg["seed"], "parameters": n_params, **extra, "epochs_run": len(hist),
                    "best_epoch": best_epoch, "val_macro_f1": round(best_f1, 4),
                    "test_accuracy": round(acc, 4), "test_macro_f1": round(f1, 4),
                    "train_minutes": round(minutes, 1), "device": str(device),
@@ -213,8 +223,9 @@ def test_and_save(cfg: dict, key: str, title: str, figs: tuple[str, str], probs:
     for n in names:
         r = report[n]
         print(f"  {n:<10} {r['precision']:>9.3f} {r['recall']:>7.3f} {r['f1-score']:>5.3f}")
-    print(f"Saved: {paths['models_dir']}/{key}.pt, {key}_history.csv, {key}_results.json; "
-          f"ser.db -> predictions; figures {figs[0][:2]}, {figs[1][:2]}")
+    saved = f"{key}.pt, " if not cfg.get("run_tag") else ""
+    print(f"Saved: {paths['models_dir']}/{saved}{key}_history.csv, {key}_results.json; "
+          f"ser.db -> predictions (model = '{key}')" + (f"; figures {figs[0][:2]}, {figs[1][:2]}" if figs else ""))
 
 
 def train_cnn(cfg: dict) -> int:
@@ -288,12 +299,16 @@ def train_cnn(cfg: dict) -> int:
     minutes = (time.time() - start) / 60
 
     # Test once, with the best checkpoint.
+    # Extra seed runs (Step 8) save only results and predictions, so the official checkpoint and charts stay.
     model.load_state_dict(best_state)
-    torch.save({"model": "cnn", "state_dict": best_state, "config": cc, "n_mfcc": n_mfcc,
-                "labels": names, "best_epoch": best_epoch, "val_f1": best_f1},
-               models_dir / "cnn.pt")
+    official = not cfg.get("run_tag")
+    if official:
+        torch.save({"model": "cnn", "state_dict": best_state, "config": cc, "n_mfcc": n_mfcc,
+                    "labels": names, "best_epoch": best_epoch, "val_f1": best_f1},
+                   models_dir / "cnn.pt")
     probs = torch.softmax(predict(model, X_te, bs), dim=1).cpu().numpy()
-    test_and_save(cfg, "cnn", "MFCC-CNN", ("06_cnn_training.png", "07_cnn_confusion.png"), probs,
+    test_and_save(cfg, run_key(cfg, "cnn"), "MFCC-CNN",
+                  ("06_cnn_training.png", "07_cnn_confusion.png") if official else None, probs,
                   data["test"][2], pd.DataFrame(history), best_epoch, best_f1, n_params, minutes,
                   device, {})
     return 0
@@ -446,12 +461,15 @@ def train_wav2vec2(cfg: dict) -> int:
 
     # Test once, with the best checkpoint.
     model.load_state_dict(best_state)
-    torch.save({"model": "wav2vec2", "base": "torchaudio.pipelines.WAV2VEC2_BASE", "state_dict": best_state,
-                "config": wc, "sample_rate": model.sample_rate, "labels": names,
-                "best_epoch": best_epoch, "val_f1": best_f1}, models_dir / "wav2vec2.pt")
+    official = not cfg.get("run_tag")
+    if official:
+        torch.save({"model": "wav2vec2", "base": "torchaudio.pipelines.WAV2VEC2_BASE", "state_dict": best_state,
+                    "config": wc, "sample_rate": model.sample_rate, "labels": names,
+                    "best_epoch": best_epoch, "val_f1": best_f1}, models_dir / "wav2vec2.pt")
     probs = torch.softmax(predict_wave(model, X_te, bs, device, bf16), dim=1).numpy()
-    test_and_save(cfg, "wav2vec2", "wav2vec2", ("08_wav2vec2_training.png", "09_wav2vec2_confusion.png"),
-                  probs, data["test"][1], pd.DataFrame(history), best_epoch, best_f1, n_params, minutes,
+    test_and_save(cfg, run_key(cfg, "wav2vec2"), "wav2vec2",
+                  ("08_wav2vec2_training.png", "09_wav2vec2_confusion.png") if official else None, probs,
+                  data["test"][1], pd.DataFrame(history), best_epoch, best_f1, n_params, minutes,
                   device, {"trained_parameters": n_train, "train_clips": len(y_tr),
                            "use_augmented": bool(wc["use_augmented"]), "bf16": bf16})
     return 0
@@ -461,8 +479,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--model", choices=["cnn", "wav2vec2"], required=True)
     parser.add_argument("--config", default=PROJECT_ROOT / "config.yaml", type=Path)
+    parser.add_argument("--seed", type=int, help="extra run with this seed (Step 8); results are saved as "
+                        "<model>_seed<N>, without a checkpoint or charts. Default: the seed in config.yaml")
     args = parser.parse_args()
     cfg = load_config(args.config)
+    if args.seed is not None and args.seed != cfg["seed"]:
+        cfg["seed"], cfg["run_tag"] = args.seed, f"_seed{args.seed}"
     return train_wav2vec2(cfg) if args.model == "wav2vec2" else train_cnn(cfg)
 
 
